@@ -678,7 +678,9 @@ router.post(
 
 // POST /api/backup/app-upload — add an application backup JSON (e.g. downloaded earlier) to the
 // backup list so it can be restored. Only validated application backups are accepted.
-const appBackupUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+// 8 MB cap (Sonar S5693 max for file uploads): the whole file is buffered and JSON-parsed in memory.
+const APP_BACKUP_MAX_BYTES = 8_000_000;
+const appBackupUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: APP_BACKUP_MAX_BYTES } });
 router.post(
   '/app-upload',
   appBackupUpload.single('file'),

@@ -35,7 +35,8 @@ function validateForm(form: FormState): FormErrors {
     errors.secretPath = 'Secret path pattern is required';
   } else if (form.secretPath.includes('..')) {
     errors.secretPath = 'Path pattern must not contain ".."';
-  } else if (!/^[a-zA-Z0-9\-_.*+/%]+(\/[a-zA-Z0-9\-_.*+/%]*)*$/.test(form.secretPath.trim())) {
+  } else if (!/^[a-zA-Z0-9\-_.*+/%]+$/.test(form.secretPath.trim())) {
+    // Same language as the old nested pattern (both classes include "/"), without the backtracking.
     errors.secretPath =
       'Invalid path pattern. Use alphanumeric characters, hyphens, underscores, slashes, and * / + wildcards only.';
   }

@@ -89,7 +89,7 @@ async function cleanupExpiredSecrets(sysToken: string): Promise<void> {
     // every key. A fixed slice(0, 50) would only ever re-check the same (alphabetically
     // first) UUIDs — if those happen to still be live, expired secrets sitting
     // elsewhere in the list never get swept and MAX_STORED_SECRETS stays pinned.
-    const startIdx = keys.length > CLEANUP_BATCH_SIZE ? Math.floor(Math.random() * keys.length) : 0;
+    const startIdx = keys.length > CLEANUP_BATCH_SIZE ? crypto.randomInt(keys.length) : 0;
     const batch = keys.length <= CLEANUP_BATCH_SIZE
       ? keys
       : Array.from({ length: CLEANUP_BATCH_SIZE }, (_, i) => keys[(startIdx + i) % keys.length]!);
