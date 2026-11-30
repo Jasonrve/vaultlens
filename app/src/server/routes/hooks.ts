@@ -51,7 +51,6 @@ function isPrivateOrReservedHost(host: string): boolean {
     /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) ||
     // IPv6 link-local fe80::/10
     h.startsWith('fe80:') ||
-    h.startsWith('fe80::') ||
     // IPv6 Unique Local Addresses (ULA) fc00::/7 — covers fc:: and fd::
     h.startsWith('fc') ||
     h.startsWith('fd') ||

@@ -1,4 +1,37 @@
 {
+  "0.15.0": {
+    "date": "2026-11-30",
+    "highlights": [
+      "VSO health indicator on Kubernetes auth methods",
+      "Security hardening and OpenSSF Scorecard checks"
+    ],
+    "sections": {
+      "New": [
+        {
+          "title": "VSO health indicator",
+          "description": "Kubernetes auth methods show a green or red VSO icon when Prometheus reports the Vault Secrets Operator metrics endpoint as up. Add a vso: line with the metrics URL to the auth method description. The Helm chart can deploy a small Prometheus that scrapes VaultLens for these targets."
+        },
+        {
+          "title": "OpenSSF Scorecard checks",
+          "description": "A Scorecard workflow runs on pushes to main and weekly, and posts results to the repository security tab."
+        }
+      ],
+      "Improved": [
+        {
+          "title": "Security hardening",
+          "description": "The Content Security Policy is now applied in every environment; development sends it as report-only. Secret path validation rejects the same inputs as before and uses a linear check. Cleanup of shared secrets picks its scan window with a cryptographically secure random source."
+        },
+        {
+          "title": "Application backup upload size limit",
+          "description": "Application backup files larger than 8 MB are rejected on upload. Earlier versions accepted up to 20 MB."
+        },
+        {
+          "title": "Development startup",
+          "description": "The predev script finds Docker from DOCKER_BIN or known install locations, including Rancher Desktop, instead of searching PATH. Set DOCKER_BIN if Docker is installed elsewhere."
+        }
+      ]
+    }
+  },
   "0.14.0": {
     "date": "2026-11-17",
     "highlights": [

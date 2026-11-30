@@ -54,11 +54,11 @@ test('4 filters Kubernetes clients by namespace', async ({ page }) => {
 
 test('5 finds a client by IP (exact IP filter and search box)', async ({ page }) => {
   await open(page);
-  await page.getByTestId('filter-ip').fill('10.42.18.21');
+  await page.getByTestId('filter-ip').fill('192.0.2.21');
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText('payments-api');
   await page.getByTestId('clear-filters').click();
-  await page.getByTestId('search').fill('52.95.110.4');
+  await page.getByTestId('search').fill('198.51.100.4');
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText('billing-lambda-prod');
 });
@@ -88,11 +88,11 @@ test('8 + 10 selecting a client opens the drawer with backend identity and attri
   await expect(rows(page).first()).toHaveAttribute('aria-selected', 'true');
   await expect(drawer).toContainText('payments-api');
   await expect(drawer).toContainText('Kubernetes namespace');
-  await expect(drawer).toContainText('10.42.18.21');
+  await expect(drawer).toContainText('192.0.2.21');
   await drawer.getByRole('tab', { name: 'Identity' }).click();
   await expect(page.getByTestId('identity-fields')).toContainText('Service account');
   await drawer.getByRole('tab', { name: 'Activity' }).click();
-  await expect(page.getByTestId('ip-table')).toContainText('10.42.19.14');
+  await expect(page.getByTestId('ip-table')).toContainText('192.0.2.14');
   await drawer.getByRole('tab', { name: 'Evidence' }).click();
   await expect(page.getByTestId('attribution-evidence')).toContainText('resolved by kubernetes resolver');
   await expect(page.getByTestId('evidence-table')).toContainText('secret/data/payments');

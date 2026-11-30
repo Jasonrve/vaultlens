@@ -6,7 +6,8 @@
  *    so `tsx watch` never crashes with EADDRINUSE.
  */
 import fs from 'fs';
-import { execSync } from 'child_process';
+import path from 'path';
+import { execFileSync, execSync } from 'child_process';
 
 // ── 1. Bootstrap .env ────────────────────────────────────────────────────────
 if (!fs.existsSync('.env')) {
@@ -15,8 +16,19 @@ if (!fs.existsSync('.env')) {
 }
 
 // ── 2. Refresh the local k3s fixture token ───────────────────────────────────
+// Docker is resolved from DOCKER_BIN or known install paths, never from PATH.
+const DOCKER_CANDIDATES = [
+  process.env.DOCKER_BIN,
+  path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Docker', 'Docker', 'resources', 'bin', 'docker.exe'),
+  path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Rancher Desktop', 'resources', 'resources', 'win32', 'bin', 'docker.exe'),
+  '/usr/bin/docker',
+  '/usr/local/bin/docker',
+  '/opt/homebrew/bin/docker',
+].filter(Boolean);
+const dockerBin = DOCKER_CANDIDATES.find(p => fs.existsSync(p));
 try {
-  const token = execSync('docker exec vaultlens-k3s cat /shared/token', {
+  if (!dockerBin) throw new Error('docker not found');
+  const token = execFileSync(dockerBin, ['exec', 'vaultlens-k3s', 'cat', '/shared/token'], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
   }).trim();

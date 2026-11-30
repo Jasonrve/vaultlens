@@ -11,22 +11,22 @@ type Seed = {
 };
 
 const seeds: Seed[] = [
-  { id: 'k1', name: 'payments-api', type: 'kubernetes', mount: 'auth/kubernetes/', cat: 'Workload', conf: 'high', primary: 'namespace: payments\nsa: payments-api', ips: ['10.42.18.21', '10.42.19.14', '10.42.20.33'], req: 184392, role: 'payments',
+  { id: 'k1', name: 'payments-api', type: 'kubernetes', mount: 'auth/kubernetes/', cat: 'Workload', conf: 'high', primary: 'namespace: payments\nsa: payments-api', ips: ['192.0.2.21', '192.0.2.14', '192.0.2.33'], req: 184392, role: 'payments',
     fields: [['namespace', 'Kubernetes namespace', 'payments'], ['serviceAccount', 'Service account', 'payments-api'], ['role', 'Auth role', 'payments']] },
-  { id: 'k2', name: 'vault-operator', type: 'kubernetes', mount: 'auth/kubernetes/', cat: 'Workload', conf: 'high', primary: 'namespace: vault\nsa: vault-operator', ips: ['10.42.0.12'], req: 12441,
+  { id: 'k2', name: 'vault-operator', type: 'kubernetes', mount: 'auth/kubernetes/', cat: 'Workload', conf: 'high', primary: 'namespace: vault\nsa: vault-operator', ips: ['192.0.2.12'], req: 12441,
     fields: [['namespace', 'Kubernetes namespace', 'vault'], ['serviceAccount', 'Service account', 'vault-operator']] },
-  { id: 'g1', name: 'github-actions-prod', type: 'github', mount: 'auth/github/', cat: 'Automation', conf: 'high', primary: 'repo: org/platform-infra', ips: ['20.201.28.151'], req: 22413,
+  { id: 'g1', name: 'github-actions-prod', type: 'github', mount: 'auth/github/', cat: 'Automation', conf: 'high', primary: 'repo: org/platform-infra', ips: ['198.51.100.151'], req: 22413,
     fields: [['repository', 'Repository', 'org/platform-infra'], ['org', 'Organization', 'org']] },
-  { id: 'g2', name: 'terraform-ci', type: 'github', mount: 'auth/github/', cat: 'Automation', conf: 'high', primary: 'repo: org/iac\nworkflow: terraform', ips: ['20.201.12.44'], req: 19220,
+  { id: 'g2', name: 'terraform-ci', type: 'github', mount: 'auth/github/', cat: 'Automation', conf: 'high', primary: 'repo: org/iac\nworkflow: terraform', ips: ['198.51.100.44'], req: 19220,
     fields: [['repository', 'Repository', 'org/iac'], ['workflow', 'Workflow', 'terraform']] },
-  { id: 'a1', name: 'billing-lambda-prod', type: 'aws', mount: 'auth/aws/', cat: 'Workload', conf: 'high', primary: 'arn:aws:iam::123456789012:role/billing-lambda-prod', ips: ['52.95.110.4'], req: 71104, role: 'billing-lambda-prod',
+  { id: 'a1', name: 'billing-lambda-prod', type: 'aws', mount: 'auth/aws/', cat: 'Workload', conf: 'high', primary: 'arn:aws:iam::123456789012:role/billing-lambda-prod', ips: ['198.51.100.4'], req: 71104, role: 'billing-lambda-prod',
     fields: [['account', 'AWS account ID', '123456789012'], ['arn', 'IAM principal ARN', 'arn:aws:iam::123456789012:role/billing-lambda-prod'], ['principalType', 'Principal type', 'role']] },
-  { id: 'a2', name: 'reporting-ec2', type: 'aws', mount: 'auth/aws-dev/', cat: 'Workload', conf: 'medium', primary: 'alias: AROAEXAMPLE', ips: ['52.95.110.9'], req: 310, fields: [], role: 'reporting-ec2' },
-  { id: 'r1', name: 'ci-approle', type: 'approle', mount: 'auth/approle/', cat: 'Automation', conf: 'medium', primary: 'role: ci-approle\nrole_id: a1b2c3…', ips: ['172.18.4.12'], req: 8109, role: 'ci-approle',
+  { id: 'a2', name: 'reporting-ec2', type: 'aws', mount: 'auth/aws-dev/', cat: 'Workload', conf: 'medium', primary: 'alias: AROAEXAMPLE', ips: ['198.51.100.9'], req: 310, fields: [], role: 'reporting-ec2' },
+  { id: 'r1', name: 'ci-approle', type: 'approle', mount: 'auth/approle/', cat: 'Automation', conf: 'medium', primary: 'role: ci-approle\nrole_id: a1b2c3…', ips: ['192.0.2.112'], req: 8109, role: 'ci-approle',
     fields: [['role', 'AppRole role name', 'ci-approle'], ['roleId', 'Role ID', 'a1b2c3d4']] },
-  { id: 'o1', name: 'alice.smith', type: 'oidc', mount: 'auth/oidc/', cat: 'Human', conf: 'high', primary: 'alice.smith@example.com', ips: ['196.30.55.18'], req: 391, fields: [['Email', 'Email', 'alice.smith@example.com']] },
-  { id: 't1', name: 'legacy-token-sync', type: 'token', mount: 'auth/token/', cat: 'Service', conf: 'low', primary: 'display: legacy-token-sync', ips: ['10.0.6.55'], req: 3991, clientType: 'non-entity-token' },
-  { id: 'l1', name: 'jdoe', type: 'ldap', mount: 'auth/ldap/', cat: 'Human', conf: 'high', primary: 'username: jdoe', ips: ['10.20.1.88'], req: 1210 },
+  { id: 'o1', name: 'alice.smith', type: 'oidc', mount: 'auth/oidc/', cat: 'Human', conf: 'high', primary: 'alice.smith@example.com', ips: ['198.51.100.18'], req: 391, fields: [['Email', 'Email', 'alice.smith@example.com']] },
+  { id: 't1', name: 'legacy-token-sync', type: 'token', mount: 'auth/token/', cat: 'Service', conf: 'low', primary: 'display: legacy-token-sync', ips: ['192.0.2.55'], req: 3991, clientType: 'non-entity-token' },
+  { id: 'l1', name: 'jdoe', type: 'ldap', mount: 'auth/ldap/', cat: 'Human', conf: 'high', primary: 'username: jdoe', ips: ['192.0.2.88'], req: 1210 },
   { id: 'anon:203.0.113.42', name: 'Unauthenticated (203.0.113.42)', type: 'unknown', mount: '', cat: 'Unknown', conf: 'unknown', primary: 'unresolved (see audit logs)', ips: ['203.0.113.42'], req: 88, clientType: 'unauthenticated' },
 ];
 // Pad the inventory so pagination (25/page) has a second page.

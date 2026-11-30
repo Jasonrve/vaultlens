@@ -49,55 +49,45 @@ app.use((_req, res, next) => {
   next();
 });
 
-if (config.nodeEnv === 'production') {
-  app.use(
-    helmet({
-      contentSecurityPolicy: {
-        directives: {
-          defaultSrc: ["'self'"],
-          scriptSrc: ["'self'"],
-          // Tailwind CSS ships fully pre-compiled styles in the bundle; no runtime
-          // style injection is needed, so 'unsafe-inline' can be safely removed.
-          // Google Fonts stylesheet is loaded from fonts.googleapis.com.
-          styleSrc: ["'self'", 'https://fonts.googleapis.com'],
-          imgSrc: ["'self'", 'data:', 'blob:'],
-          connectSrc: ["'self'", 'https://api.iconify.design'],
-          // Google Fonts font files are served from fonts.gstatic.com.
-          fontSrc: ["'self'", 'https://fonts.gstatic.com'],
-          objectSrc: ["'none'"],
-          // Deny framing to prevent clickjacking
-          frameAncestors: ["'none'"],
-          // Restrict form submissions to the same origin
-          formAction: ["'self'"],
-          // Block loading plugins
-          baseUri: ["'self'"],
-        },
-      },
-      // HSTS — 1 year, include subdomains
-      hsts: {
-        maxAge: 31536000,
-        includeSubDomains: true,
-      },
-      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
-      // OIDC login uses a popup that navigates to an external identity provider
-      // and back.  With the default COOP value of "same-origin", returning from
-      // the cross-origin redirect puts the popup into a new browsing-context
-      // group, severing window.opener, postMessage, BroadcastChannel, and even
-      // storage-event delivery.  "same-origin-allow-popups" keeps the opener
-      // link alive while still isolating against foreign embedders.
-      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' as const },
-    }),
-  );
-} else {
-  app.use(
-    helmet({
-      contentSecurityPolicy: false,
-      crossOriginEmbedderPolicy: false,
-      // Required for OIDC popup flow — see production block for rationale.
-      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' as const },
-    })
-  );
-}
+// One CSP for every environment, so dev is never looser than what production enforces.
+const cspDirectives = {
+  defaultSrc: ["'self'"],
+  scriptSrc: ["'self'"],
+  // Tailwind CSS ships fully pre-compiled styles in the bundle; no runtime
+  // style injection is needed, so 'unsafe-inline' can be safely removed.
+  // Google Fonts stylesheet is loaded from fonts.googleapis.com.
+  styleSrc: ["'self'", 'https://fonts.googleapis.com'],
+  imgSrc: ["'self'", 'data:', 'blob:'],
+  connectSrc: ["'self'", 'https://api.iconify.design'],
+  // Google Fonts font files are served from fonts.gstatic.com.
+  fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+  objectSrc: ["'none'"],
+  // Deny framing to prevent clickjacking
+  frameAncestors: ["'none'"],
+  // Restrict form submissions to the same origin
+  formAction: ["'self'"],
+  // Block loading plugins
+  baseUri: ["'self'"],
+};
+
+app.use(
+  helmet({
+    // Dev serves Vite's HTML (inline react-refresh preamble, HMR websocket), which the strict
+    // policy blocks. In dev it is report-only: violations are logged, nothing is blocked.
+    contentSecurityPolicy: { directives: cspDirectives, reportOnly: config.nodeEnv !== 'production' },
+    // HSTS — 1 year, include subdomains (same as helmet's default, so dev is unchanged)
+    hsts: { maxAge: 31536000, includeSubDomains: true },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    // OIDC login uses a popup that navigates to an external identity provider
+    // and back.  With the default COOP value of "same-origin", returning from
+    // the cross-origin redirect puts the popup into a new browsing-context
+    // group, severing window.opener, postMessage, BroadcastChannel, and even
+    // storage-event delivery.  "same-origin-allow-popups" keeps the opener
+    // link alive while still isolating against foreign embedders.
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' as const },
+    ...(config.nodeEnv === 'production' ? {} : { crossOriginEmbedderPolicy: false }),
+  }),
+);
 
 // CORS — only needed when corsOrigin is explicitly set (external consumers)
 if (config.corsOrigin) {
