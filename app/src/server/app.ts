@@ -71,7 +71,9 @@ const cspDirectives = {
 
 app.use(
   helmet({
-    contentSecurityPolicy: { directives: cspDirectives },
+    // Dev serves Vite's HTML (inline react-refresh preamble, HMR websocket), which the strict
+    // policy blocks. In dev it is report-only: violations are logged, nothing is blocked.
+    contentSecurityPolicy: { directives: cspDirectives, reportOnly: config.nodeEnv !== 'production' },
     // HSTS — 1 year, include subdomains (same as helmet's default, so dev is unchanged)
     hsts: { maxAge: 31536000, includeSubDomains: true },
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
