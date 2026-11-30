@@ -108,6 +108,29 @@ kubernetesAuth:
 #     value: my-eks-cluster
 extraEnv: []
 
+# -- Optional small Prometheus deployed alongside VaultLens to scrape Vault Secrets Operator (VSO).
+# It discovers targets from VaultLens' /vso-sd endpoint (auth-method descriptions containing
+# `vso: <metrics url>`), and VaultLens queries it to show the VSO up/down icon.
+# The VSO metrics endpoints must be reachable from this pod without authentication.
+prometheus:
+  enabled: false
+  image:
+    repository: prom/prometheus
+    tag: v2.55.1
+    pullPolicy: IfNotPresent
+  scrapeInterval: 30s
+  sdRefreshInterval: 60s
+  retention: 2d
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  # -- Use an existing Prometheus instead (ignored when prometheus.enabled): sets VaultLens PROMETHEUS_URL.
+  # That Prometheus must scrape the /vso-sd list with job "vso".
+  externalUrl: ""
+
 serviceAccount:
   create: true
   automount: true

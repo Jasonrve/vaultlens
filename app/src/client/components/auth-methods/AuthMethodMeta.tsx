@@ -3,6 +3,7 @@
  *  - URLs → rendered as clickable link-pills with service icons
  *  - key=value or key:value tokens → rendered as repo-badge chips
  */
+import { parseVsoUrl } from '../../../shared/vsoLabel';
 
 interface ServiceConfig {
   label: string;
@@ -87,6 +88,13 @@ export function parseAuthMethodDescription(description: string): ParsedMeta {
   // space-separated pairs (org=example env=prod) on a single line.
   for (const rawLine of description.split('\n')) {
     let line = rawLine;
+
+    // "vso: <url>" is a discovery label — show the normalised URL only, not a stray "vso:" token
+    const vsoUrl = parseVsoUrl(line);
+    if (vsoUrl) {
+      links.push({ url: vsoUrl, service: null });
+      continue;
+    }
 
     // Extract URLs from this line first
     const lineUrls = line.match(urlRegex) ?? [];

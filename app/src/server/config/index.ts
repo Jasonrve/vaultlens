@@ -36,6 +36,10 @@ export const config = {
   // see lib/configEncryption.ts. Set this explicitly when multiple instances must share
   // decryptable config (e.g. behind a load balancer) without relying on shared disk.
   configEncryptionKey: process.env['VAULTLENS_ENCRYPTION_KEY'] || '',
+  // Optional Prometheus base URL; enables the VSO up/down indicator
+  prometheusUrl: process.env['PROMETHEUS_URL'] || '',
+  // Optional bearer token required by the public /vso-sd endpoint
+  vsoSdToken: process.env['VSO_SD_TOKEN'] || '',
   // Backup storage directory
   backupStoragePath: process.env['VAULTLENS_BACKUP_PATH'] || '',
 } as const;

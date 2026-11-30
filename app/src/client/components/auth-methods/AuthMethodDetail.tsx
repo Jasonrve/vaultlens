@@ -13,6 +13,7 @@ import AuthActionBar from './AuthActionBar';
 import VsoResourcesTab from './VsoResourcesTab';
 import VsoLogsTab from './VsoLogsTab';
 import { SiKubernetes } from 'react-icons/si';
+import { parseVsoUrl } from '../../../shared/vsoLabel';
 
 type Tab = 'Configuration' | 'Method Options' | 'Roles' | 'VSO Resources' | 'VSO Logs';
 const ALL_TABS: Tab[] = ['Roles', 'Configuration', 'Method Options', 'VSO Resources', 'VSO Logs'];
@@ -90,6 +91,21 @@ export default function AuthMethodDetail() {
   }, [method]);
 
   const authType = methodInfo?.type ?? method;
+
+  // VSO health from Prometheus; null = hidden (no label, Prometheus not configured, or error)
+  const [vsoStatus, setVsoStatus] = useState<{ up: boolean | null } | null>(null);
+  useEffect(() => {
+    const hasVsoLabel = parseVsoUrl(methodInfo?.description) !== undefined;
+    if (authType !== 'kubernetes' || !hasVsoLabel) { setVsoStatus(null); return; }
+    let cancelled = false;
+    const poll = () => api.getVsoStatus(method)
+      .then((s) => { if (!cancelled) setVsoStatus(s.configured && s.hasLabel ? s : null); })
+      .catch(() => { if (!cancelled) setVsoStatus(null); });
+    poll();
+    const id = setInterval(poll, 30000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [method, authType, methodInfo?.description]);
+
   const tabs: Tab[] = ALL_TABS.filter((t) => {
     if (t === 'Method Options') return tuneAccessible;
     if (t === 'VSO Resources') return vsoResourcesEnabled && authType === 'kubernetes';
@@ -127,6 +143,21 @@ export default function AuthMethodDetail() {
           }
         </div>
         <div className="flex items-center gap-2">
+          {vsoStatus && (
+            <span
+              data-testid="vso-status"
+              data-status={vsoStatus.up === null ? 'unknown' : vsoStatus.up ? 'up' : 'down'}
+              title={vsoStatus.up === null ? 'Vault Secrets Operator: status unknown' : vsoStatus.up ? 'Vault Secrets Operator: up' : 'Vault Secrets Operator: down'}
+              className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium ${
+                vsoStatus.up === null ? 'border-gray-200 bg-gray-50 text-gray-500'
+                  : vsoStatus.up ? 'border-green-200 bg-green-50 text-green-700'
+                  : 'border-red-200 bg-red-50 text-red-700'
+              }`}
+            >
+              <SiKubernetes className="h-3.5 w-3.5" />
+              VSO {vsoStatus.up === null ? '?' : vsoStatus.up ? '✓' : '✗'}
+            </span>
+          )}
           <AuthActionBar context={{ screen: 'mount', mount: method, authType }} />
           <AuditErrorBadge count={errorCounts?.mountTotal ?? 0} mountPath={method} label={method} />
           <button
