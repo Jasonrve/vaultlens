@@ -22,6 +22,7 @@ import {
   listOperatorPods,
   getPodLogs,
 } from '../lib/kubernetesClient.js';
+import { updateVsoTargets, getVsoStatus } from '../lib/vsoDiscovery.js';
 import type { AuthenticatedRequest } from '../types/index.js';
 
 const router = Router();
@@ -132,8 +133,26 @@ router.get(
         config: info.config,
       }));
 
+      updateVsoTargets(methods);
       authMethodOperationsTotal.inc({ operation: 'list' });
       res.json({ authMethods: methods });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// VSO up/down according to Prometheus
+router.get(
+  '/:method/vso-status',
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const method = String(req.params['method']).replace(/\/$/, '');
+      if (!(await canReadAuthMountConfig(req.vaultToken!, method))) {
+        res.status(403).json({ error: 'You do not have read access to this auth mount' });
+        return;
+      }
+      res.json(await getVsoStatus(method));
     } catch (error) {
       next(error);
     }

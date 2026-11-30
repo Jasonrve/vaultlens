@@ -17,6 +17,7 @@ import authRoutes from './routes/auth.js';
 import secretsRoutes from './routes/secrets.js';
 import policiesRoutes from './routes/policies.js';
 import authMethodsRoutes from './routes/authMethods.js';
+import { getHttpSd } from './lib/vsoDiscovery.js';
 import authActionsRoutes from './routes/authActions.js';
 import identityRoutes from './routes/identity.js';
 import graphRoutes from './routes/graph.js';
@@ -167,6 +168,15 @@ app.get('/metrics', async (_req, res) => {
   } catch (err) {
     res.status(500).end(err instanceof Error ? err.message : 'metrics error');
   }
+});
+
+// Prometheus HTTP service discovery for VSO targets (from auth-method descriptions)
+app.get('/vso-sd', (req, res) => {
+  if (config.vsoSdToken && req.headers.authorization !== `Bearer ${config.vsoSdToken}`) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+  res.json(getHttpSd());
 });
 
 // Health check

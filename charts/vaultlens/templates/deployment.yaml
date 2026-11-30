@@ -73,6 +73,13 @@ spec:
             - name: VAULT_AUDIT_SOCKET_VAULT_ADDRESS
               value: {{ .Values.config.socketAudit.vaultAddress | default (printf "%s.%s.svc.cluster.local:%s" (include "vaultlens.fullname" .) .Release.Namespace (.Values.config.socketAudit.port | default "9090")) | quote }}
             {{- end }}
+            {{- if .Values.prometheus.enabled }}
+            - name: PROMETHEUS_URL
+              value: {{ printf "http://%s-prometheus.%s.svc.cluster.local:9090" (include "vaultlens.fullname" .) .Release.Namespace | quote }}
+            {{- else if .Values.prometheus.externalUrl }}
+            - name: PROMETHEUS_URL
+              value: {{ .Values.prometheus.externalUrl | quote }}
+            {{- end }}
             - name: VAULTLENS_BACKUP_PATH
               value: {{ .Values.backup.path | default "/backups" | quote }}
             - name: VAULTLENS_CONFIG_STORAGE

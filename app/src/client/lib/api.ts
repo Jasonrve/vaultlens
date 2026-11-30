@@ -607,6 +607,13 @@ export async function getAuthMethodsConfig() {
   return data;
 }
 
+export async function getVsoStatus(method: string) {
+  const { data } = await api.get<{ configured: boolean; hasLabel: boolean; up: boolean | null }>(
+    `/auth-methods/${encodeURIComponent(method)}/vso-status`,
+  );
+  return data;
+}
+
 export async function updateAuthMethodsConfig(config: AuthMethodsConfig) {
   const { data } = await api.put<{ success: boolean }>('/vaultlens-audit/auth-methods-config', config);
   return data;
