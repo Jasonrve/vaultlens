@@ -96,7 +96,8 @@ echo "  ✓ Rotation metadata set on kv/product/service/nprd/secret (24h interva
 echo ""
 echo "→ Enabling Kubernetes auth method (prod-east cluster)..."
 vault auth enable \
-  -description="cluster=prod-east kubernetes_version=1.30 https://kubernetes.rancher.example.com" \
+  -description="cluster=prod-east kubernetes_version=1.30 https://kubernetes.rancher.example.com
+vso: http://vso-dead:8080/metrics" \
   kubernetes 2>/dev/null || echo "  (already enabled)"
 
 # Configure with placeholder values for local development only.
@@ -178,7 +179,8 @@ echo ""
 echo "→ Enabling Kubernetes auth method (local k3s cluster)..."
 vault auth enable \
   -path=kubernetes-k3s \
-  -description="Local k3s cluster for Vault Secrets Operator browser testing" \
+  -description="Local k3s cluster for Vault Secrets Operator browser testing
+vso: http://vso-metrics:8080/metrics" \
   kubernetes 2>/dev/null || echo "  (already enabled)"
 
 K3S_ACCESS_TOKEN="${K8S_ACCESS_K3S:-}"

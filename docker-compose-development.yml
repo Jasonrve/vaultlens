@@ -104,6 +104,24 @@ services:
     command: /vault/scripts/audit-demo-seed.sh
     restart: "no"
 
+  # Stand-in for a Vault Secrets Operator metrics endpoint (an "up" VSO target).
+  # The "vso-dead" host referenced by the `kubernetes` mount intentionally does not exist.
+  vso-metrics:
+    image: nginx:alpine
+    container_name: vaultlens-vso-metrics
+    volumes:
+      - ./monitoring/vso-metrics-stub.conf:/etc/nginx/conf.d/default.conf:ro
+
+  # Scrapes VSO targets discovered via VaultLens' /vso-sd endpoint.
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: vaultlens-prometheus
+    command: --config.file=/etc/prometheus/prometheus.yml
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./monitoring/prometheus-dev.yml:/etc/prometheus/prometheus.yml:ro
+
   vaultlens:
     image: node:22-alpine
     container_name: vaultlens-app
@@ -135,6 +153,7 @@ services:
       VAULT_AUDIT_SOCKET_HOST: "0.0.0.0"
       # Vault connects to the vaultlens service by name on the shared Docker network
       VAULT_AUDIT_SOCKET_VAULT_ADDRESS: "vaultlens:9090"
+      PROMETHEUS_URL: "http://prometheus:9090"
       VAULTLENS_CONFIG_STORAGE: "file"
       VAULTLENS_DEBUG_SHELL: "${VAULTLENS_DEBUG_SHELL:-false}"
       npm_config_cache: "/tmp/npm-cache"

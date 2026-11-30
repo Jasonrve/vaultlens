@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  # Vault Secrets Operator targets, discovered from VaultLens (auth-method descriptions)
+  - job_name: 'vso'
+    http_sd_configs:
+      - url: http://vaultlens:3001/vso-sd
+        refresh_interval: 60s
