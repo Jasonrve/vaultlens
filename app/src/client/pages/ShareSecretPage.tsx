@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { encryptSecret } from '../lib/crypto';
 import * as api from '../lib/api';
 import type { ShareMode, SharingConfig } from '../lib/api';
@@ -18,7 +19,15 @@ const SHARE_MODES: { value: ShareMode; label: string; description: string }[] = 
 ];
 
 export default function ShareSecretPage() {
-  const [secret, setSecret] = useState('');
+  const location = useLocation();
+  const navigate = useNavigate();
+  // Prefilled by SecretView's Share button via router state
+  const prefill = (location.state as { prefill?: string } | null)?.prefill;
+  const [secret, setSecret] = useState(() => prefill ?? '');
+  useEffect(() => {
+    // Drop the plaintext from history state once it has been read into the form
+    if (prefill) navigate(location.pathname, { replace: true, state: null });
+  }, [prefill, location.pathname, navigate]);
   const [expiration, setExpiration] = useState(3600);
   const [shareMode, setShareMode] = useState<ShareMode>('one-time');
   const [otpCode, setOtpCode] = useState('');
