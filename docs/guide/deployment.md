@@ -54,6 +54,29 @@ The included `docker-compose.yml` uses two named volumes:
 - **`vaultlens_data`** → `/data` — branding, webhooks, rotation config
 - **`vaultlens_backups`** → `/backups` — backup JSON files
 
+## Build From Source
+
+Build your own image from a release, on any base image you need. You don't need to clone the repository — `Dockerfile.community` downloads the source from GitHub:
+
+```bash
+curl -O https://raw.githubusercontent.com/Jasonrve/vaultlens/main/Dockerfile.community
+docker build -f Dockerfile.community -t vaultlens:0.15.0 .
+```
+
+Options (`--build-arg`):
+- `VAULTLENS_REF` — release tag, branch or commit sha (default `v0.15.0`)
+- `VAULTLENS_REPO` — build a fork (default `Jasonrve/vaultlens`)
+- `BASE_IMAGE` — base image, must provide Node 22.13+ (default `node:22-alpine`)
+
+```bash
+docker build -f Dockerfile.community \
+  --build-arg VAULTLENS_REF=v0.15.0 \
+  --build-arg BASE_IMAGE=node:22-bookworm-slim \
+  -t vaultlens:0.15.0 .
+```
+
+Then run the image as shown in [Docker Run](#docker-run), using `vaultlens:0.15.0` as the image name.
+
 ## Kubernetes / Helm
 
 The Helm chart is distributed two ways — both require no repo clone.

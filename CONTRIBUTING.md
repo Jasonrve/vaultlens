@@ -57,6 +57,8 @@ npm install
 npm run dev
 ```
 
+To build the container image yourself (including from a fork or on a custom base image), see [Build From Source](docs/guide/deployment.md#build-from-source).
+
 ## Pull Request Process
 
 1. **Branch naming**: Use descriptive branch names:
