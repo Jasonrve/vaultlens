@@ -253,6 +253,8 @@ docker run -d \
 
 Open **http://localhost:3001** and log in with your Vault token.
 
+Prefer to build the image yourself, on your own base image? See [Build From Source](docs/guide/deployment.md#build-from-source) (`Dockerfile.community`).
+
 ### Docker Compose
 
 ```bash
