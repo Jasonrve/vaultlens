@@ -22,6 +22,8 @@ URL: https://vaultlens.example.com/shared/<id>#<decryption-key>
 4. Optionally enable **One-time view** (self-destructs after first retrieval)
 5. Click **Create Share** — copy the generated URL
 
+**Quick share:** on a secret's page, click **Share** to open the share form with its value already filled in (a single-key secret shares the raw value; multi-key secrets share the JSON). Only users who can read the secret see the button.
+
 ## Viewing a Shared Secret
 
 ![Viewing a Shared Secret](/screenshots/share-secret.png)

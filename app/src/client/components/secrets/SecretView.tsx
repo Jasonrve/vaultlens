@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Icon } from '@iconify/react';
 import * as api from '../../lib/api';
@@ -41,6 +41,28 @@ const KNOWN_LINK_BRANDS: { pattern: RegExp; label: string; icon: string }[] = [
     icon: 'https://roadie.io/static/roadie-vert-logo-5e13a30eabb5f8f0e06d4a5dbadd01f6.svg',
   },
 ];
+
+type ActionVariant = 'primary' | 'secondary' | 'danger';
+
+const ACTION_VARIANTS: Record<ActionVariant, string> = {
+  primary: 'border-[#1563ff] bg-[#1563ff] text-white hover:bg-[#0f52d6] hover:border-[#0f52d6]',
+  secondary: 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50',
+  danger: 'border-gray-200 bg-white text-red-600 hover:border-red-200 hover:bg-red-50',
+};
+
+/** Header action with a leading icon, used for Edit / Share / Move / Delete so they read as one set. */
+function ActionButton({ icon, variant = 'secondary', children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { icon: string; variant?: ActionVariant }) {
+  return (
+    <button
+      type="button"
+      {...rest}
+      className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-sm font-medium shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1563ff]/40 ${ACTION_VARIANTS[variant]}`}
+    >
+      <Icon icon={icon} className="h-4 w-4" aria-hidden="true" />
+      {children}
+    </button>
+  );
+}
 
 function isUrl(value: string): boolean {
   try {
@@ -330,6 +352,14 @@ export default function SecretView() {
     }
   }
 
+  // Hand the values to the share page via router state (never the URL). Single-key secrets share the raw value.
+  function handleShare() {
+    if (!secretValues) return;
+    const keys = Object.keys(secretValues);
+    const prefill = keys.length === 1 ? secretValues[keys[0]!]! : JSON.stringify(secretValues, null, 2);
+    navigate('/tools/share', { state: { prefill } });
+  }
+
   function startEditMetadata() {
     const existing = metadata?.custom_metadata ?? {};
     const rows = Object.entries(existing).map(([key, value]) => ({ key, value }));
@@ -469,42 +499,32 @@ export default function SecretView() {
           {restricted ? (
             <>
               {canWrite && (
-                <button
-                  onClick={() => navigate(`/secrets/merge/${splat}`)}
-                  className="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
-                >
+                <ActionButton icon="lucide:pencil-line" variant="primary" onClick={() => navigate(`/secrets/merge/${splat}`)}>
                   Partial Update
-                </button>
+                </ActionButton>
               )}
               {canDelete && (
-                <button
-                  onClick={() => setConfirmDialog({ type: 'delete' })}
-                  className="rounded-md border border-red-300 px-4 py-2 text-sm text-red-600 hover:bg-red-50"
-                >
+                <ActionButton icon="lucide:trash-2" variant="danger" onClick={() => setConfirmDialog({ type: 'delete' })}>
                   Delete
-                </button>
+                </ActionButton>
               )}
             </>
           ) : (
             <>
-              <button
-                onClick={() => navigate(`/secrets/edit/${splat}`)}
-                className="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
-              >
+              <ActionButton icon="lucide:pencil" variant="primary" onClick={() => navigate(`/secrets/edit/${splat}`)}>
                 Edit
-              </button>
-              <button
-                onClick={() => setConfirmDialog({ type: 'delete' })}
-                className="rounded-md border border-red-300 px-4 py-2 text-sm text-red-600 hover:bg-red-50"
-              >
-                Delete
-              </button>
-              <button
-                onClick={() => setShowMove(true)}
-                className="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
-              >
+              </ActionButton>
+              {secretValues && (
+                <ActionButton icon="lucide:share-2" onClick={handleShare}>
+                  Share
+                </ActionButton>
+              )}
+              <ActionButton icon="lucide:folder-input" onClick={() => setShowMove(true)}>
                 Move
-              </button>
+              </ActionButton>
+              <ActionButton icon="lucide:trash-2" variant="danger" onClick={() => setConfirmDialog({ type: 'delete' })}>
+                Delete
+              </ActionButton>
             </>
           )}
         </div>
