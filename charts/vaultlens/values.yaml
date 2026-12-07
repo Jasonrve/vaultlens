@@ -78,7 +78,7 @@ data:
     # -- Use an existing PVC instead of creating one
     existingClaim: ""
 
-# -- Vault system token for secure merge and shared secrets
+# -- Optional static Vault system token. Not needed when the setup wizard has run (it stores AppRole credentials).
 # Use existingSecret to reference a pre-created Kubernetes secret
 existingSecret: ""
 # -- Key in the existing secret that holds the system token
