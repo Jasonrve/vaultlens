@@ -1,4 +1,20 @@
 {
+  "0.16.1": {
+    "date": "2026-12-07",
+    "highlights": [
+      "Helm install no longer needs a system token"
+    ],
+    "sections": {
+      "New": [],
+      "Improved": [],
+      "Fixed": [
+        {
+          "title": "Helm install without a system token",
+          "description": "The Helm chart installs without a system token. Set up VaultLens with the setup wizard, which creates its own credentials, instead of setting one in values.yaml."
+        }
+      ]
+    }
+  },
   "0.16.0": {
     "date": "2026-12-07",
     "highlights": [
