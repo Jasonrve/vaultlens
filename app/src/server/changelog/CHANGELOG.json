@@ -10,6 +10,10 @@
         {
           "title": "Share from the secret view",
           "description": "Click Share on a secret's page to open the share form with its value already filled in. Single-key secrets share the raw value; multi-key secrets share the JSON. Only users who can read the secret see the button."
+        },
+        {
+          "title": "Build from source",
+          "description": "Build your own VaultLens container image from any release, branch or fork, on the base image you choose. You don't need to clone the repository: Dockerfile.community downloads the source from GitHub."
         }
       ],
       "Improved": [
