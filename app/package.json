@@ -1,6 +1,6 @@
 {
   "name": "vaultlens",
-  "version": "0.16.1",
+  "version": "0.16.2",
   "description": "VaultLens - HashiCorp Vault UI",
   "type": "module",
   "scripts": {
