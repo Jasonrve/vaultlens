@@ -44,6 +44,7 @@ ENV VAULTLENS_BACKUP_PATH=/backups
 ENV VAULTLENS_CONFIG_PATH=/data/config
 ENV VAULTLENS_PKI_DB_PATH=/data/db/pki-certificates.sqlite
 ENV VAULTLENS_AUDIT_DB=/data/db/security-audit.sqlite
+ENV VAULTLENS_CLIENT_INTEL_DB=/data/db/client-intelligence.sqlite
 
 EXPOSE 3001
 

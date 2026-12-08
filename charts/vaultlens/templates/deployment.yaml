@@ -90,6 +90,8 @@ spec:
               value: {{ printf "%s/db/pki-certificates.sqlite" $dataPath | quote }}
             - name: VAULTLENS_AUDIT_DB
               value: {{ printf "%s/db/security-audit.sqlite" $dataPath | quote }}
+            - name: VAULTLENS_CLIENT_INTEL_DB
+              value: {{ printf "%s/db/client-intelligence.sqlite" $dataPath | quote }}
             {{- if .Values.kubernetesAuth.enabled }}
             - name: VAULT_K8S_AUTH_ROLE
               value: {{ .Values.kubernetesAuth.role | quote }}

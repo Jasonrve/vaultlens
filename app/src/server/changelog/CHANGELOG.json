@@ -1,4 +1,20 @@
 {
+  "0.16.2": {
+    "date": "2026-12-08",
+    "highlights": [
+      "Container starts on Kubernetes with a read-only filesystem"
+    ],
+    "sections": {
+      "New": [],
+      "Improved": [],
+      "Fixed": [
+                  {
+                    "title": "Startup crash on Kubernetes",
+                    "description": "VaultLens no longer fails to start with 'unable to open database file' when the container's root filesystem is read-only."
+                  }
+      ]
+    }
+  },
   "0.16.1": {
     "date": "2026-12-07",
     "highlights": [

@@ -21,6 +21,7 @@ services:
       - VAULTLENS_CONFIG_PATH=/data/config
       - VAULTLENS_PKI_DB_PATH=/data/db/pki-certificates.sqlite
       - VAULTLENS_AUDIT_DB=/data/db/security-audit.sqlite
+      - VAULTLENS_CLIENT_INTEL_DB=/data/db/client-intelligence.sqlite
       # Backup storage
       - VAULTLENS_BACKUP_PATH=/backups
       - VAULTLENS_DEBUG_SHELL=${VAULTLENS_DEBUG_SHELL:-false}
