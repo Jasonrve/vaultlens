@@ -79,6 +79,7 @@ export default defineConfig({
               ]
             },
             { text: 'ACL Policies', link: '/features/policies' },
+            { text: 'Client Intelligence', link: '/features/client-intelligence' },
             { text: 'Security Audit', link: '/features/security-audit' },
             { text: 'Identity Management', link: '/features/identity' },
             { text: 'Visualizations', link: '/features/visualizations' },
@@ -128,6 +129,7 @@ export default defineConfig({
               ]
             },
             { text: 'ACL Policies', link: '/features/policies' },
+            { text: 'Client Intelligence', link: '/features/client-intelligence' },
             { text: 'Security Audit', link: '/features/security-audit' },
             { text: 'Identity Management', link: '/features/identity' },
             { text: 'Visualizations', link: '/features/visualizations' },

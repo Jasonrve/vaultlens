@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { ActivityResponse, BackendCount, TopResponse } from '../../../shared/clientIntelligence';
-import { BackendIcon, backendColor, backendLabel, fmt, Skeleton, useWidth } from './shared';
+import { BackendIcon, backendColor, backendLabel, fmt, fmtTime, Skeleton, useWidth } from './shared';
 
 const H = 150;
 const PAD = { l: 38, r: 6, t: 8, b: 22 };
@@ -45,7 +45,8 @@ export function ActivityChart({ data, loading, days, backend }: { data: Activity
   const colW = plotW / model.n;
   const y = (v: number) => PAD.t + plotH - (v / model.max) * plotH;
   const hovered = hover !== null ? model.cols[hover] : undefined;
-  const tick = (key: string) => (bucket === 'hour' ? `${key.slice(11)}:00` : key.slice(5));
+  // Buckets are keyed in UTC (server-side); only the displayed time is converted to the browser's local zone.
+  const tick = (key: string) => (bucket === 'hour' ? new Date(`${key}:00:00Z`).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false }) : key.slice(5));
   const every = Math.max(1, Math.ceil(model.n / Math.max(3, Math.floor(plotW / 62))));
 
   return (
@@ -53,7 +54,7 @@ export function ActivityChart({ data, loading, days, backend }: { data: Activity
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="ci-h">Vault requests by client over time</h2>
         <span className="ci-muted text-[11px]">
-          Audit-observed requests per UTC {bucket}{backend ? ` · ${backendLabel(backend)}` : ''}
+          Audit-observed requests per {bucket === 'hour' ? 'local hour' : 'UTC day'}{backend ? ` · ${backendLabel(backend)}` : ''}
         </span>
       </div>
       {cov && cov.auditAvailable && cov.partial && (
@@ -106,7 +107,7 @@ export function ActivityChart({ data, loading, days, backend }: { data: Activity
         )}
         {hovered && (
           <div className="ci-fade-in pointer-events-none absolute top-1 z-10 min-w-40 rounded-lg border border-[var(--ci-border-2)] bg-[var(--ci-tip-bg)] p-2.5 text-xs shadow-xl backdrop-blur" style={{ left: Math.min(Math.max(PAD.l + hover! * colW + colW / 2 - 80, 4), W - 172) }} data-testid="chart-tooltip">
-            <div className="font-semibold">{hovered.key.replace('T', ' ')}{bucket === 'hour' ? ':00 UTC' : ''}</div>
+            <div className="font-semibold">{bucket === 'hour' ? fmtTime(`${hovered.key}:00:00Z`) : hovered.key}</div>
             {!hovered.covered ? (
               <div className="ci-muted mt-1">Not covered by audit collection</div>
             ) : (

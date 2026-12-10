@@ -1,15 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import * as api from '../../lib/api';
-import type { ClientDetailResponse, IdentityField, VaultClientIdentity } from '../../../shared/clientIntelligence';
+import type { ClientDetailResponse, ClientExclusions, IdentityField, VaultClientIdentity } from '../../../shared/clientIntelligence';
 import { BackendIcon, backendLabel, fmt, fmtAgo, fmtTime, Icon, Skeleton } from './shared';
 
-type Tab = 'overview' | 'identity' | 'activity' | 'evidence';
+type Tab = 'overview' | 'identity' | 'activity' | 'evidence' | 'audits';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'identity', label: 'Identity' },
   { id: 'activity', label: 'Activity' },
   { id: 'evidence', label: 'Evidence' },
+  { id: 'audits', label: 'Audits' },
 ];
 
 // Fields a backend normally yields; shown as "Not available" when Vault did not supply them.
@@ -76,7 +77,7 @@ function Spark({ history }: { history: { day: string; requests: number }[] }) {
 
 const mountName = (path?: string) => (path ? path.replace(/^auth\//, '').replace(/\/$/, '') : undefined);
 
-export default function ClientDrawer({ client, days, onClose }: { client: VaultClientIdentity; days: number; onClose: () => void }) {
+export default function ClientDrawer({ client, days, exclusions, onClose }: { client: VaultClientIdentity; days: number; exclusions?: ClientExclusions; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('overview');
   const [detail, setDetail] = useState<ClientDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,9 +88,9 @@ export default function ClientDrawer({ client, days, onClose }: { client: VaultC
   useEffect(() => {
     let live = true;
     setDetail(null); setError(null); setTab('overview'); setAllEvents(false);
-    api.getClientDetail(client.id, days).then((d) => live && setDetail(d)).catch((e: unknown) => live && setError(e instanceof Error ? e.message : 'Failed to load client detail'));
+    api.getClientDetail(client.id, days, exclusions).then((d) => live && setDetail(d)).catch((e: unknown) => live && setError(e instanceof Error ? e.message : 'Failed to load client detail'));
     return () => { live = false; };
-  }, [client.id, days]);
+  }, [client.id, days, exclusions]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -131,7 +132,7 @@ export default function ClientDrawer({ client, days, onClose }: { client: VaultC
         <button type="button" onClick={onClose} aria-label="Close detail panel" className="ci-btn !px-2 !py-1" data-testid="drawer-close">✕</button>
       </header>
 
-      <div role="tablist" className="relative mx-4 flex gap-5 border-b border-[var(--ci-border)] text-[12.5px]">
+      <div role="tablist" className="relative mx-4 flex gap-5 overflow-x-auto border-b border-[var(--ci-border)] text-[12.5px]">
         {TABS.map((t) => (
           <button key={t.id} role="tab" type="button" aria-selected={tab === t.id} ref={(el) => { tabRefs.current[t.id] = el; }} onClick={() => setTab(t.id)}
             className={`whitespace-nowrap pb-2.5 pt-1 transition-colors ${tab === t.id ? 'font-medium text-[var(--ci-text)]' : 'ci-muted hover:text-[var(--ci-text)]'}`}>
@@ -240,14 +241,14 @@ export default function ClientDrawer({ client, days, onClose }: { client: VaultC
           </>
         )}
 
-        {tab === 'evidence' && (
+        {(tab === 'evidence' || tab === 'audits') && (
           <>
-            <Section title="Why this attribution">
+            {tab === 'evidence' && <Section title="Why this attribution">
               <ul className="space-y-1.5 pt-1 text-[12.5px] leading-snug" data-testid="attribution-evidence">
                 {c.source.evidence.map((e) => <li key={e} className="flex gap-2"><span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-[var(--ci-accent-2)]" />{e}</li>)}
               </ul>
               <p className="ci-muted mt-2 text-[11.5px]">Data sources: {c.origins.join(', ')}</p>
-            </Section>
+            </Section>}
             <Section title="Correlated audit events" aside={<Link to="/admin/audit-log" className="text-[11px] text-[var(--ci-accent-2)] hover:underline">Open Audit Logs →</Link>}>
               {!detail ? <Skeleton className="block h-16 w-full" /> : detail.evidence.length === 0 ? (
                 <p className="ci-muted text-xs" data-testid="no-evidence">{detail.coverage.auditAvailable ? 'No retained audit events for this client.' : 'No audit evidence — audit collection is unavailable.'}</p>
@@ -259,7 +260,7 @@ export default function ClientDrawer({ client, days, onClose }: { client: VaultC
                         <span className={`min-w-0 truncate font-mono text-[12px] ${e.error ? 'text-red-700' : ''}`} title={`${e.operation} ${e.path}`}><b className="font-medium">{e.operation}</b> {e.path}</span>
                         <span className="ci-muted shrink-0 text-[11px]" title={fmtTime(e.time)}>{fmtAgo(e.time)}</span>
                       </div>
-                      <div className="ci-muted mt-0.5 flex gap-3 font-mono text-[11px]"><span>{e.ip || '—'}</span><span title={e.requestId}>req {e.requestId.slice(0, 8)}</span></div>
+                      <div className="ci-muted mt-0.5 flex flex-wrap gap-3 font-mono text-[11px]"><span>{fmtTime(e.time)}</span><span>{e.ip || '—'}</span><span title={e.requestId}>req {e.requestId.slice(0, 8)}</span><span>{e.error ? 'Error' : 'No error observed'}</span></div>
                     </li>
                   ))}
                 </ul>
@@ -269,14 +270,14 @@ export default function ClientDrawer({ client, days, onClose }: { client: VaultC
                   {allEvents ? 'Show fewer' : `Show all ${detail.evidence.length} events`}
                 </button>
               )}
-              <p className="ci-muted mt-2 text-[11.5px]">Limited to audit events still retained by the audit source.</p>
+              <p className="ci-muted mt-2 text-[11.5px]">Up to 25 recent events within the selected time range, limited to events still retained by the audit source.</p>
             </Section>
           </>
         )}
       </div>
 
       <footer className="flex gap-2 border-t border-[var(--ci-border)] p-3">
-        <button type="button" className="ci-btn flex-1" onClick={() => setTab('evidence')} data-testid="inspect-evidence"><Icon name="search" className="h-3.5 w-3.5" />Audit evidence</button>
+        <button type="button" className="ci-btn flex-1" onClick={() => setTab('audits')} data-testid="inspect-evidence"><Icon name="search" className="h-3.5 w-3.5" />View audits</button>
         <button type="button" className="ci-btn ci-btn-primary flex-1" onClick={exportClient} data-testid="export-client"><Icon name="download" className="h-3.5 w-3.5" />Export JSON</button>
       </footer>
     </aside>

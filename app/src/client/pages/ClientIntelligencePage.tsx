@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../lib/api';
 import type {
-  ActivityResponse, TopResponse, BackendsResponse, ClientListResponse, ClientQuery, ClientSummary, VaultClientIdentity,
+  ActivityResponse, TopResponse, BackendsResponse, ClientExclusions, ClientListResponse, ClientQuery, ClientSummary, VaultClientIdentity,
 } from '../../shared/clientIntelligence';
 import { ActivityChart, BackendDonut, TopUsers } from '../components/client-intelligence/Charts';
 import ClientTable from '../components/client-intelligence/ClientTable';
 import ClientDrawer from '../components/client-intelligence/ClientDrawer';
+import ExclusionFilter from '../components/client-intelligence/ExclusionFilter';
 import { backendLabel, fmt, fmtTime, Icon, prefersReducedMotion, RANGES, Skeleton, useCountUp } from '../components/client-intelligence/shared';
 import '../components/client-intelligence/ci.css';
 
 const PAGE_SIZE = 25;
+const EMPTY_EXCLUSIONS: ClientExclusions = { clients: [], auths: [], roles: [], ips: [] };
 const errMsg = (e: unknown, fallback: string) => {
   const r = (e as { response?: { status?: number; data?: { error?: string } } })?.response;
   if (r?.status === 403) return 'Insufficient permissions to view client data.';
@@ -37,7 +39,7 @@ function Kpi({ label, value, sub, loading, tone, icon, testId, delay }: { label:
   );
 }
 
-function ExportMenu({ busy, onExport }: { busy: boolean; onExport: (f: 'csv' | 'json') => void }) {
+function ExportMenu({ busy, onExport, html = false }: { busy: boolean; onExport: (f: 'csv' | 'json' | 'html') => void; html?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -55,7 +57,7 @@ function ExportMenu({ busy, onExport }: { busy: boolean; onExport: (f: 'csv' | '
       </button>
       {open && (
         <div role="menu" className="ci-pop absolute right-0 z-20 mt-1.5 w-40 overflow-hidden rounded-lg border border-[var(--ci-border-2)] bg-[var(--ci-panel)] py-1 shadow-2xl">
-          {(['csv', 'json'] as const).map((f) => (
+          {(html ? ['csv', 'json', 'html'] as const : ['csv', 'json'] as const).map((f) => (
             <button key={f} role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left text-xs transition-colors hover:bg-[var(--ci-hover)]" data-testid={`export-${f}`}
               onClick={() => { setOpen(false); onExport(f); }}>
               Export as {f.toUpperCase()}
@@ -75,6 +77,8 @@ export default function ClientIntelligencePage() {
   const [mount, setMount] = useState('');
   const [unidentified, setUnidentified] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [exclusions, setExclusions] = useState<ClientExclusions>(EMPTY_EXCLUSIONS);
+  const [excludeOpen, setExcludeOpen] = useState(false);
   const [sort, setSort] = useState<NonNullable<ClientQuery['sort']>>('requests');
   const [dir, setDir] = useState<'asc' | 'desc'>('desc');
   const [offset, setOffset] = useState(0);
@@ -95,9 +99,11 @@ export default function ClientIntelligencePage() {
 
   const dSearch = useDebounced(search);
   const dIp = useDebounced(ip);
+  const excludedCount = Object.values(exclusions).reduce((n, items) => n + items.length, 0);
+  const activeExclusions = excludedCount ? exclusions : undefined;
 
   const query: Partial<ClientQuery> = {
-    days, search: dSearch, backend, mount, ip: dIp, sort, dir, unidentified,
+    days, search: dSearch, backend, mount, ip: dIp, sort, dir, unidentified, exclusions: activeExclusions,
   };
   const filterKey = JSON.stringify(query);
 
@@ -106,28 +112,28 @@ export default function ClientIntelligencePage() {
     let live = true;
     setLoading(true);
     setSummaryError(null);
-    Promise.all([api.getClientSummary(days), api.getClientBackends(days)])
+    Promise.all([api.getClientSummary(days, activeExclusions), api.getClientBackends(days, activeExclusions)])
       .then(([s, b]) => { if (live) { setSummary(s); setBackends(b); } })
       .catch((e: unknown) => live && setSummaryError(errMsg(e, 'Failed to load client summary')))
       .finally(() => live && setLoading(false));
     return () => { live = false; };
-  }, [days]);
+  }, [days, activeExclusions]);
 
   // Fresh collections (< 2 days) and the 24h window read better as hourly buckets.
   const hourly = days === 1 || (!!summary && summary.coverage.auditAvailable && summary.coverage.coveredDays < 2);
   useEffect(() => {
     if (!summary) return;
     let live = true;
-    api.getClientActivity(days, backend, hourly ? 'hour' : 'day').then((a) => live && setActivity(a)).catch(() => live && setActivity(null));
+    api.getClientActivity(days, backend, hourly ? 'hour' : 'day', activeExclusions).then((a) => live && setActivity(a)).catch(() => live && setActivity(null));
     return () => { live = false; };
-  }, [days, backend, hourly, summary]);
+  }, [days, backend, hourly, summary, activeExclusions]);
 
   useEffect(() => {
     if (!summary) return;
     let live = true;
-    api.getClientTop(days).then((t) => live && setTop(t)).catch(() => live && setTop(null));
+    api.getClientTop(days, activeExclusions).then((t) => live && setTop(t)).catch(() => live && setTop(null));
     return () => { live = false; };
-  }, [days, summary]);
+  }, [days, summary, activeExclusions]);
 
   useEffect(() => { setOffset(0); }, [filterKey]);
 
@@ -162,11 +168,11 @@ export default function ClientIntelligencePage() {
 
   const clear = () => { setSearch(''); setIp(''); setMount(''); setUnidentified(false); setBackend(undefined); };
 
-  const doExport = async (format: 'csv' | 'json') => {
+  const doExport = async (format: 'csv' | 'json' | 'html') => {
     setExporting(true);
     setNotice(null);
     try {
-      const { partial } = await api.downloadClientExport(query, format);
+      const { partial } = await api.downloadClientExport(query, format, hourly ? 'hour' : 'day');
       setNotice(partial ? { kind: 'warn', text: 'Export completed with partial data: Vault client activity was unavailable, so only audit-observed clients are included.' } : { kind: 'ok', text: `Exported ${list?.total ?? 0} clients (${format.toUpperCase()}).` });
     } catch (e) {
       setNotice({ kind: 'err', text: `Export failed: ${errMsg(e, 'unknown error')}` });
@@ -178,7 +184,7 @@ export default function ClientIntelligencePage() {
   const doTopExport = async (format: 'csv' | 'json') => {
     setExporting(true);
     setNotice(null);
-    try { await api.downloadTopExport(days, format); } catch (e) { setNotice({ kind: 'err', text: `Export failed: ${errMsg(e, 'unknown error')}` }); } finally { setExporting(false); }
+    try { await api.downloadTopExport(days, format, activeExclusions); } catch (e) { setNotice({ kind: 'err', text: `Export failed: ${errMsg(e, 'unknown error')}` }); } finally { setExporting(false); }
   };
 
   const range = RANGES.find((r) => r.days === days)!;
@@ -219,7 +225,7 @@ export default function ClientIntelligencePage() {
         <div className="grid gap-3.5 xl:grid-cols-[minmax(0,1fr)_minmax(300px,390px)_330px]">
           <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4 xl:col-span-2">
             <Kpi delay={1} testId="kpi-unique" tone="#60a5fa" icon="users" label="Unique Clients" loading={loading} value={summary?.uniqueClients}
-              sub={act && !act.available ? 'Vault activity unavailable' : 'Vault-reported, deduplicated · month-aligned'} />
+              sub={act && !act.available ? 'Vault activity unavailable' : excludedCount ? 'Vault clients; IP exclusions affect requests only' : 'Vault-reported, deduplicated · month-aligned'} />
             <Kpi delay={2} testId="kpi-active" tone="#34d399" icon="pulse" label={`Active (${range.label.toLowerCase()})`} loading={loading} value={summary?.activeClients}
               sub={cov && !cov.auditAvailable ? 'No audit data collected' : 'Observed in audit within window'} />
             <Kpi delay={3} testId="kpi-unattributed" tone="#a78bfa" icon="warn" label="Unattributed" loading={loading} value={summary?.unattributed}
@@ -257,7 +263,7 @@ export default function ClientIntelligencePage() {
                 <h2 className="text-[16px] font-semibold">Observed Clients</h2>
                 <p className="ci-muted text-[11.5px]">All clients that have called Vault, with their source, identity, and request activity.</p>
               </div>
-              <ExportMenu busy={exporting} onExport={doExport} />
+              <ExportMenu busy={exporting} html onExport={doExport} />
             </div>
             {notice && (
               <div role={notice.kind === 'err' ? 'alert' : 'status'} data-testid="export-notice"
@@ -273,6 +279,7 @@ export default function ClientIntelligencePage() {
                 </div>
                 <select className="ci-input" aria-label="Auth backend" value={backend ?? ''} onChange={(e) => setBackend(e.target.value || undefined)} data-testid="filter-backend">
                   <option value="">All Auth Backends</option>
+                  {backend && !backends?.backends.some((b) => b.type === backend) && <option value={backend}>{backendLabel(backend)}</option>}
                   {(backends?.backends ?? []).map((b) => <option key={b.type} value={b.type}>{backendLabel(b.type)}</option>)}
                 </select>
                 <div className="relative">
@@ -281,6 +288,9 @@ export default function ClientIntelligencePage() {
                 </div>
                 <button type="button" className="ci-btn" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)} data-testid="filters-more">
                   More{extraFilters > 0 && <span className="rounded-full bg-[#6366f1] px-1.5 text-[10px] leading-4 text-white">{extraFilters}</span>}
+                </button>
+                <button type="button" className="ci-btn" aria-haspopup="dialog" aria-expanded={excludeOpen} onClick={() => setExcludeOpen(true)} data-testid="exclude-filter">
+                  Exclude{excludedCount > 0 && <span className="rounded-full bg-[#6366f1] px-1.5 text-[10px] leading-4 text-white">{excludedCount}</span>}
                 </button>
                 {hasFilters && <button type="button" className="ci-fade-in text-xs text-[var(--ci-accent-2)] hover:underline" onClick={clear} data-testid="clear-filters">Clear</button>}
               </div>
@@ -303,12 +313,17 @@ export default function ClientIntelligencePage() {
           </section>
 
           <div className="ci-drawer-wrap" aria-hidden={!panelOpen} data-testid="drawer-wrap">
-            {selected && <ClientDrawer client={selected} days={days} onClose={close} />}
+            {selected && <ClientDrawer client={selected} days={days} exclusions={activeExclusions} onClose={close} />}
           </div>
         </div>
 
         <TopUsers data={top} loading={loading} onSelectBackend={setBackend} onSearch={setSearch}
-          exportMenu={<ExportMenu busy={exporting} onExport={doTopExport} />} />
+          exportMenu={<ExportMenu busy={exporting} onExport={(f) => { if (f !== 'html') void doTopExport(f); }} />} />
+        {excludeOpen && <ExclusionFilter days={days} value={exclusions} onClose={() => setExcludeOpen(false)} onApply={(next) => {
+          setExcludeOpen(false);
+          if (JSON.stringify(next) === JSON.stringify(exclusions)) return;
+          setExclusions(next); setSummary(null); setBackends(null); setActivity(null); setTop(null); setList(null); setNotice(null); close();
+        }} />}
       </div>
     </div>
   );

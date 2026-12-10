@@ -33,10 +33,12 @@ Add these keys to a KV v2 secret's **custom metadata**:
 
 ## Rotation Scheduler
 
-VaultLens checks for eligible secrets every **60 seconds** at startup. A secret is eligible for rotation if:
+The list of secrets whose custom metadata contains `rotate-interval` is saved to `rotation-registry.json` in the config data folder and loaded on startup. If no saved list exists, VaultLens builds it by scanning the KV mounts in the background, reading at most 50 secrets per second with 8 in parallel. Rotations are not blocked during that scan. The scheduler checks this list every 60 seconds (at most), so secrets without an interval are never read by the rotation check. Vault audit write events keep the list up to date: adding, changing or removing `rotate-interval` takes effect within about a minute. A new secret with an interval is picked up from its first write, and a deleted secret is dropped. Changes made while VaultLens is stopped are not seen until the registry is rebuilt; deleting `rotation-registry.json` and restarting forces a rebuild.
 
-1. Its custom metadata contains `rotate-interval`
-2. The elapsed time since last rotation (or creation) exceeds the interval
+A secret is due for rotation if:
+
+1. It has a `rotate-interval` in its custom metadata
+2. The elapsed time since its last rotation (or last update, if it has never rotated) exceeds the interval
 
 When a secret rotates, VaultLens generates a new random value using rejection sampling and writes it to the secret using the system token. A new KV v2 version is created, preserving all previous versions.
 
