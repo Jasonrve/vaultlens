@@ -1,6 +1,6 @@
 import type {
   ActivityPoint, ActivityResponse, BackendsResponse, ClientDetailResponse, ClientListResponse, ClientQuery,
-  ClientSummary, Confidence, CoverageInfo, ActivityStatus, VaultClientIdentity, TopResponse,
+  ClientSummary, Confidence, CoverageInfo, ActivityStatus, VaultClientIdentity, TopResponse, ClientExclusions,
 } from '../../shared/clientIntelligence.js';
 import type { ActivityClient, MonthlyCount } from './activity.js';
 import { normalizeBackend, resolveIdentity } from './resolvers.js';
@@ -214,32 +214,76 @@ export class ClientIntelService {
     return this.d.store.ingest(entries, this.now(), this.d.bufferCapacity);
   }
 
-  private async load(ctx: Ctx, days: number) {
-    const ck = `${ctx.principal}:${days}`;
+  private async load(ctx: Ctx, days: number, excludedIps: string[] = []) {
+    const ck = JSON.stringify([ctx.principal, days, excludedIps]);
     const hit = this.cache.get(ck);
     if (hit && this.now() - hit.at < ClientIntelService.TTL) return hit;
     const [act, mounts] = await Promise.all([this.d.loadActivity(days, ctx), this.d.loadMounts(ctx).catch(() => ({}) as Record<string, MountInfo>)]);
     const cov = coverageFor(this.d.store, days, this.now(), this.d.retentionDays);
-    const aggs = this.d.store.aggregate(days, this.now());
+    const aggs = this.d.store.aggregate(days, this.now(), excludedIps);
     const needAlias = act.clients.filter((c) => c.clientType === 'entity' && !c.aliasName).map((c) => c.clientId);
     const known = new Set(act.clients.map((c) => c.clientId));
     const ids = [...new Set([...needAlias, ...aggs.map((a) => a.key).filter((k) => !known.has(k))])].filter((k) => !k.startsWith('token:') && !k.startsWith('anon:'));
     const entities = this.d.loadEntities && ids.length ? await this.d.loadEntities(ctx, ids).catch(() => new Map<string, EntityInfo>()) : undefined;
     const clients = build(act.clients, aggs, mounts, cov.auditAvailable, entities);
+    if (clients.some((c) => c.clientType === 'unauthenticated') && Object.keys(mounts).length) {
+      const attempts = new Map<string, Set<string>>();
+      // ponytail: scan configured mounts per recent request; index paths if mount counts become large.
+      const authMounts = Object.values(mounts).filter((m) => m.type && m.path.startsWith('auth/'))
+        .map((m) => ({ ...m, path: `${m.path.replace(/\/+$/, '')}/` }))
+        .sort((a, b) => b.path.length - a.path.length);
+      const entries = await this.d.rawAudit().catch((e: unknown) => {
+        console.warn('[client-intelligence] unable to inspect recent login attempts:', e instanceof Error ? e.message : e);
+        return [] as RawAudit[];
+      });
+      for (const r of pairAuditEntries(entries, this.now() - days * DAY, this.now())) {
+        if (!r.ip || !r.key.startsWith('anon:') || excludedIps.includes(r.ip)) continue;
+        const path = r.path.replace(/^\/+/, '');
+        const mount = authMounts.find((m) => path.startsWith(m.path));
+        if (!mount || !/^login(?:\/|$)/.test(path.slice(mount.path.length))) continue;
+        const found = attempts.get(r.key) ?? new Set<string>();
+        found.add(`${normalizeBackend(mount.type)} (${mount.path})`);
+        attempts.set(r.key, found);
+      }
+      for (const c of clients) {
+        const found = attempts.get(c.id);
+        if (!found?.size || c.clientType !== 'unauthenticated') continue;
+        const value = [...found].sort().join(', ');
+        c.source.primaryIdentifier = `Login attempts: ${value}`;
+        c.source.fields.push({ key: 'attemptedAuth', label: 'Login attempts', value, source: 'audit' });
+        c.source.evidence.push('login methods observed for this IP in recent audit entries; the client identity and other requests remain unattributed');
+      }
+    }
     const entry = { at: this.now(), clients, status: act.status, total: act.total, months: act.months };
     for (const [k, v] of this.cache) if (this.now() - v.at >= ClientIntelService.TTL) this.cache.delete(k); // principals change with every login
+    // ponytail: cap cached filter variants at 100; use LRU if churn hurts the hit rate.
+    if (this.cache.size >= 100) this.cache.delete(this.cache.keys().next().value!);
     this.cache.set(ck, entry);
     return entry;
   }
 
   invalidate() { this.cache.clear(); }
 
-  async summary(ctx: Ctx, days: number): Promise<ClientSummary> {
-    const { clients, status, total } = await this.load(ctx, days);
+  private async visible(ctx: Ctx, days: number, exclusions?: ClientExclusions) {
+    const data = await this.load(ctx, days, exclusions?.ips);
+    const identities = exclusions?.ips.length && exclusions.roles.length ? (await this.load(ctx, days)).clients : data.clients;
+    // Audit buckets are keyed by entity, not auth mount; omit the whole entity rather than misattribute shared traffic.
+    const excludedIds = new Set(identities.filter((c) => exclusions?.auths.includes(`type:${c.auth.type}`)
+      || (c.auth.mountPath && exclusions?.auths.includes(`mount:${c.auth.mountPath}`))
+      || (c.auth.role && exclusions?.roles.includes(JSON.stringify([c.auth.mountPath ?? c.auth.type, c.auth.role])))).map((c) => c.id));
+    const clients = data.clients.filter((c) => !exclusions?.clients.includes(c.id) && !excludedIds.has(c.id));
+    return { ...data, clients };
+  }
+
+  async summary(ctx: Ctx, days: number, exclusions?: ClientExclusions): Promise<ClientSummary> {
+    const { clients, status, total } = await this.visible(ctx, days, exclusions);
     const cov = coverageFor(this.d.store, days, this.now(), this.d.retentionDays);
     const ips = new Set(clients.flatMap((c) => c.network.observedIps));
+    const filteredIdentities = !!(exclusions?.clients.length || exclusions?.auths.length || exclusions?.roles.length);
     return {
-      uniqueClients: status.available ? (total ?? clients.filter((c) => c.activity.inVaultActivity).length) : null,
+      uniqueClients: !status.available || (filteredIdentities && !status.exportAvailable) ? null
+        : filteredIdentities ? new Set(clients.filter((c) => c.activity.inVaultActivity).map((c) => c.id)).size
+        : (total ?? clients.filter((c) => c.activity.inVaultActivity).length),
       activeClients: cov.auditAvailable ? clients.filter((c) => (c.activity.requests ?? 0) > 0).length : null,
       unattributed: clients.length || status.available || cov.auditAvailable ? clients.filter(isUnattributed).length : null,
       uniqueIps: cov.auditAvailable ? ips.size : null,
@@ -283,7 +327,7 @@ export class ClientIntelService {
   }
 
   async list(ctx: Ctx, q: ClientQuery): Promise<ClientListResponse> {
-    const { clients } = await this.load(ctx, q.days);
+    const { clients } = await this.visible(ctx, q.days, q.exclusions);
     const filtered = this.filter(clients, q);
     const offset = Math.max(0, q.offset ?? 0);
     const limit = Math.min(Math.max(q.limit ?? 25, 1), 200);
@@ -292,12 +336,12 @@ export class ClientIntelService {
 
   /** Full filtered set for exports; iterated, never paginated through the API. */
   async all(ctx: Ctx, q: ClientQuery): Promise<{ clients: VaultClientIdentity[]; coverage: CoverageInfo; status: ActivityStatus }> {
-    const { clients, status } = await this.load(ctx, q.days);
+    const { clients, status } = await this.visible(ctx, q.days, q.exclusions);
     return { clients: this.filter(clients, q), coverage: coverageFor(this.d.store, q.days, this.now(), this.d.retentionDays), status };
   }
 
-  async backends(ctx: Ctx, days: number): Promise<BackendsResponse> {
-    const { clients } = await this.load(ctx, days);
+  async backends(ctx: Ctx, days: number, exclusions?: ClientExclusions): Promise<BackendsResponse> {
+    const { clients } = await this.visible(ctx, days, exclusions);
     const m = new Map<string, number>();
     for (const c of clients) m.set(c.auth.type, (m.get(c.auth.type) ?? 0) + 1);
     return {
@@ -306,11 +350,12 @@ export class ClientIntelService {
     };
   }
 
-  async activity(ctx: Ctx, days: number, backend?: string, bucket: 'day' | 'hour' = 'day'): Promise<ActivityResponse> {
-    const { clients, months } = await this.load(ctx, days);
+  async activity(ctx: Ctx, days: number, backend?: string, bucket: 'day' | 'hour' = 'day', exclusions?: ClientExclusions): Promise<ActivityResponse> {
+    const { clients, months } = await this.visible(ctx, days, exclusions);
     const type = new Map(clients.map((c) => [c.id, c.auth.type]));
     const byDay = new Map<string, ActivityPoint>();
-    for (const r of this.d.store.daily(days, this.now(), bucket)) {
+    for (const r of this.d.store.daily(days, this.now(), bucket, exclusions?.ips)) {
+      if (!type.has(r.key)) continue;
       const b = type.get(r.key) ?? (r.key.startsWith('token:') ? 'token' : 'unknown');
       if (backend && b !== backend) continue;
       const p = byDay.get(r.day) ?? { day: r.day, total: 0, byBackend: {} };
@@ -318,12 +363,13 @@ export class ClientIntelService {
       p.byBackend[b] = (p.byBackend[b] ?? 0) + r.requests;
       byDay.set(r.day, p);
     }
-    return { bucket, points: [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1)), coverage: coverageFor(this.d.store, days, this.now(), this.d.retentionDays), vaultMonthly: months };
+    const hasExclusions = exclusions && Object.values(exclusions).some((v) => v.length > 0);
+    return { bucket, points: [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1)), coverage: coverageFor(this.d.store, days, this.now(), this.d.retentionDays), vaultMonthly: hasExclusions ? [] : months };
   }
 
   /** Heaviest callers and per-auth-method request totals for the window (audit-observed requests only). */
-  async top(ctx: Ctx, days: number, limit = 10): Promise<TopResponse> {
-    const { clients } = await this.load(ctx, days);
+  async top(ctx: Ctx, days: number, limit = 10, exclusions?: ClientExclusions): Promise<TopResponse> {
+    const { clients } = await this.visible(ctx, days, exclusions);
     const active = clients.filter((c) => (c.activity.requests ?? 0) > 0);
     const totalRequests = active.reduce((n, c) => n + (c.activity.requests ?? 0), 0);
     const share = (n: number) => (totalRequests ? n / totalRequests : 0);
@@ -345,14 +391,14 @@ export class ClientIntelService {
     };
   }
 
-  async detail(ctx: Ctx, id: string, days: number): Promise<ClientDetailResponse | undefined> {
-    const { clients } = await this.load(ctx, days);
+  async detail(ctx: Ctx, id: string, days: number, exclusions?: ClientExclusions): Promise<ClientDetailResponse | undefined> {
+    const { clients } = await this.visible(ctx, days, exclusions);
     const client = clients.find((c) => c.id === id);
     if (!client) return undefined;
-    const history = this.d.store.daily(days, this.now()).filter((r) => r.key === id).map((r) => ({ day: r.day, requests: r.requests })).sort((a, b) => (a.day < b.day ? -1 : 1));
+    const history = this.d.store.daily(days, this.now(), 'day', exclusions?.ips).filter((r) => r.key === id).map((r) => ({ day: r.day, requests: r.requests })).sort((a, b) => (a.day < b.day ? -1 : 1));
     const now = this.now();
-    const evidence = pairAuditEntries(await this.d.rawAudit(), 0, now)
-      .filter((r) => r.key === id)
+    const evidence = pairAuditEntries(await this.d.rawAudit(), now - days * DAY, now)
+      .filter((r) => r.key === id && !exclusions?.ips.includes(r.ip))
       .sort((a, b) => (a.time < b.time ? 1 : -1))
       .slice(0, 25)
       .map((r) => ({ time: r.time, requestId: r.id, operation: r.operation, path: r.path, ip: r.ip, error: r.error }));

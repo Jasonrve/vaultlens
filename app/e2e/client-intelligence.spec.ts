@@ -97,6 +97,9 @@ test('8 + 10 selecting a client opens the drawer with backend identity and attri
   await expect(page.getByTestId('attribution-evidence')).toContainText('resolved by kubernetes resolver');
   await expect(page.getByTestId('evidence-table')).toContainText('secret/data/payments');
   await expect(drawer.getByRole('link', { name: /Open Audit Logs/ })).toHaveAttribute('href', '/admin/audit-log');
+  await drawer.getByRole('tab', { name: 'Audits' }).click();
+  await expect(page.getByTestId('evidence-table')).toContainText('secret/data/payments');
+  await expect(drawer).toContainText('Up to 25 recent events');
   await drawer.getByRole('tab', { name: 'Overview' }).click();
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${SHOTS}/desktop-drawer.png` });
@@ -157,6 +160,45 @@ test('11 exports the current filtered inventory (request carries the filters)', 
   await expect(page.getByTestId('export-notice')).toContainText('Exported 2 clients');
   const [json] = await Promise.all([page.waitForEvent('download'), exportAs(page, 'json')]);
   expect(json.suggestedFilename()).toMatch(/\.json$/);
+});
+
+test('exclusions apply across dashboard requests and HTML export', async ({ page }) => {
+  const { calls } = await open(page);
+  await page.getByTestId('exclude-filter').click();
+  let dialog = page.getByRole('dialog', { name: 'Exclude from view' });
+  await expect(dialog.getByLabel('payments-api', { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  await expect(rows(page).first()).toContainText('payments-api');
+  await page.getByTestId('exclude-filter').click();
+  dialog = page.getByRole('dialog', { name: 'Exclude from view' });
+  await dialog.getByLabel('payments-api', { exact: false }).check();
+  await dialog.getByRole('button', { name: /Auths/ }).click();
+  await dialog.getByLabel('All AWS IAM backends', { exact: true }).check();
+  await dialog.getByRole('button', { name: /Roles/ }).click();
+  await dialog.getByLabel('ci-approle', { exact: false }).check();
+  await dialog.getByRole('button', { name: /IPs/ }).click();
+  await dialog.getByLabel('192.0.2.12', { exact: true }).check();
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByTestId('exclude-filter')).toContainText('4');
+  await expect(rows(page).first()).not.toContainText('payments-api');
+  await expect.poll(() => calls.some((c) => {
+    const url = new URL(c.url);
+    if (!url.pathname.endsWith('/activity')) return false;
+    const e = JSON.parse(url.searchParams.get('exclusions') || '{}');
+    return e.clients?.includes('k1') && e.auths?.includes('type:aws') && e.roles?.includes(JSON.stringify(['auth/approle/', 'ci-approle'])) && e.ips?.includes('192.0.2.12');
+  })).toBe(true);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    (async () => { await page.getByTestId('split').getByTestId('export-menu').click(); await page.getByTestId('export-html').click(); })(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/\.html$/);
+  const exported = calls.find((c) => new URL(c.url).searchParams.get('format') === 'html')!;
+  expect(JSON.parse(new URL(exported.url).searchParams.get('exclusions')!).ips).toEqual(['192.0.2.12']);
+  await page.getByTestId('exclude-filter').click();
+  await page.getByRole('button', { name: 'Clear exclusions' }).click();
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByTestId('exclude-filter')).not.toContainText('4');
+  await expect(rows(page).first()).toContainText('payments-api');
 });
 
 test('export failure is reported, not swallowed', async ({ page }) => {
@@ -432,7 +474,7 @@ test('detail panel is organised: short overview, technical IDs on the Identity t
   await rows(page).first().click();
   const drawer = page.getByTestId('client-drawer');
   await expect(drawer).toBeVisible();
-  await expect(drawer.getByRole('tab')).toHaveText(['Overview', 'Identity', 'Activity', 'Evidence']);
+  await expect(drawer.getByRole('tab')).toHaveText(['Overview', 'Identity', 'Activity', 'Evidence', 'Audits']);
 
   // overview: one headline number, a handful of identity rows, network; fits without scrolling
   await expect(drawer).toContainText('requests');

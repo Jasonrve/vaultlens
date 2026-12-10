@@ -10,6 +10,7 @@ import { authMiddleware } from '../middleware/auth.js';
 import { requireAdmin } from '../middleware/requireAdmin.js';
 import { getConfigStorage } from '../lib/config-storage/index.js';
 import { getAuditBuffer, getAuditSocketStats } from '../lib/auditSocket.js';
+import { onRotationAuditWrites } from './rotation.js';
 import { webhookFiresTotal, webhookDeliveryDurationSeconds } from '../lib/metrics.js';
 import type { AuthenticatedRequest } from '../types/index.js';
 
@@ -605,6 +606,8 @@ async function checkAuditLogForChanges(): Promise<void> {
       : await collectNewFileEntries();
 
     if (changedEntries.length === 0) return;
+
+    await onRotationAuditWrites(changedEntries.map(e => e.path));
 
     // Check for matching webhooks
     const storage = getConfigStorage();

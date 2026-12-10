@@ -1,5 +1,5 @@
 import type { Page, Route } from '@playwright/test';
-import type { ClientSummary, VaultClientIdentity, Confidence, ClientDetailResponse } from '../src/shared/clientIntelligence';
+import type { ClientSummary, VaultClientIdentity, Confidence, ClientDetailResponse, ClientExclusions } from '../src/shared/clientIntelligence';
 
 // MOCK DATA ONLY — synthetic clients for UI tests. Never shown as live Vault data.
 const NOW = Date.now();
@@ -78,6 +78,12 @@ export async function mockApi(page: Page, o: MockOptions = {}) {
     if (p === '/sys-token-setup/status') return json(route, { hasSystemToken: true, source: 'static', approleConfigured: true, servicesEnabled: true });
     if (p === '/sys-token-setup/health-check') return json(route, { healthy: true, issues: [] });
     if (p === '/client-intelligence/summary') return json(route, summary(o, Number(q.get('days') ?? 30)));
+    if (p === '/client-intelligence/options') return json(route, {
+      clients: all.map((c) => ({ id: c.id, name: c.displayName, mount: c.auth.mountPath })),
+      auths: [...new Map(all.map((c) => [`type:${c.auth.type}`, { id: `type:${c.auth.type}`, name: `All ${c.auth.type} backends` }])).values()],
+      roles: [...new Map(all.filter((c) => c.auth.role).map((c) => [JSON.stringify([c.auth.mountPath ?? c.auth.type, c.auth.role]), { id: JSON.stringify([c.auth.mountPath ?? c.auth.type, c.auth.role]), name: c.auth.role, detail: c.auth.mountPath ?? c.auth.type }])).values()],
+      ips: [...new Set(all.flatMap((c) => c.network.observedIps))],
+    });
     if (p === '/client-intelligence/backends') {
       const m = new Map<string, number>();
       for (const c of all) m.set(c.auth.type, (m.get(c.auth.type) ?? 0) + 1);
@@ -97,7 +103,7 @@ export async function mockApi(page: Page, o: MockOptions = {}) {
     if (p === '/client-intelligence/export') {
       if (o.failExport) return json(route, { error: 'Vault unreachable' }, 502);
       const rows = ['client_id,display_name', ...all.map((c) => `${c.id},${c.displayName}`)].join('\n');
-      return route.fulfill({ status: 200, contentType: 'text/csv', headers: { 'content-disposition': 'attachment; filename="x.csv"', ...(o.activityUnavailable ? { 'x-export-partial': 'true' } : {}) }, body: rows });
+      return route.fulfill({ status: 200, contentType: q.get('format') === 'html' ? 'text/html' : 'text/csv', headers: { 'content-disposition': 'attachment; filename="x.csv"', ...(o.activityUnavailable ? { 'x-export-partial': 'true' } : {}) }, body: q.get('format') === 'html' ? '<html><body><svg></svg></body></html>' : rows });
     }
     const detail = /^\/client-intelligence\/clients\/(.+)$/.exec(p);
     if (detail) {
@@ -113,6 +119,8 @@ export async function mockApi(page: Page, o: MockOptions = {}) {
     if (p === '/client-intelligence/clients') {
       if (o.slowClients) await new Promise((r) => setTimeout(r, o.slowClients));
       let list = all;
+      const exclusions = q.get('exclusions') ? JSON.parse(q.get('exclusions')!) as ClientExclusions : undefined;
+      if (exclusions) list = list.filter((c) => !exclusions.clients.includes(c.id) && !exclusions.auths.includes(`type:${c.auth.type}`) && !(c.auth.mountPath && exclusions.auths.includes(`mount:${c.auth.mountPath}`)) && !(c.auth.role && exclusions.roles.includes(JSON.stringify([c.auth.mountPath ?? c.auth.type, c.auth.role]))));
       const s = q.get('search')?.toLowerCase();
       if (q.get('backend')) list = list.filter((c) => c.auth.type === q.get('backend'));
       if (q.get('mount')) list = list.filter((c) => c.auth.mountPath === q.get('mount'));

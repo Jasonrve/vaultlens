@@ -84,7 +84,7 @@ Three services start automatically at server boot (when system token is availabl
 
 | Service | Interval | Purpose |
 |---------|----------|---------|
-| Rotation Scheduler | 60 s | Rotates secrets with `rotate-interval` metadata |
+| Rotation Scheduler | 60 s | Rotates secrets with `rotate-interval` metadata, using a registry built at startup and kept current from audit events |
 | Audit Watcher | 5 s | Polls audit log, fires webhooks on matches |
 | Backup Scheduler | Configurable | Creates full KV backups on schedule |
 

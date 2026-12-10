@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { IssuerCertificateInfo } from "../../../shared/pkiPem";
 
-const utc = (value: number) => new Date(value).toISOString().replace("T", " ").replace(".000Z", " UTC");
+const local = (value: number) => new Date(value).toLocaleString();
 export default function IssuerCertificateView({ certificate: c, pem, sourcePath }: {
   certificate: IssuerCertificateInfo; pem: string; sourcePath: string;
 }) {
@@ -38,8 +38,8 @@ export default function IssuerCertificateView({ certificate: c, pem, sourcePath 
     <div className="pki-certificate-summary">
       <aside>
         <dl>
-          <dt>Valid from</dt><dd>{utc(c.notBefore)}</dd>
-          <dt>Expires at</dt><dd>{utc(c.notAfter)}</dd>
+          <dt>Valid from</dt><dd>{local(c.notBefore)}</dd>
+          <dt>Expires at</dt><dd>{local(c.notAfter)}</dd>
           <dt>{expired ? "Time since expiry" : pending ? "Valid in" : "Time remaining"}</dt>
           <dd className={`pki-detail-duration ${tone}`}>{days} days</dd>
         </dl>

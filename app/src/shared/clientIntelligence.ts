@@ -78,8 +78,16 @@ export interface ClientSummary {
   retentionDays: number;
 }
 
+export interface ClientExclusions {
+  clients: string[];
+  auths: string[];
+  roles: string[];
+  ips: string[];
+}
+
 export interface ClientQuery {
   days: number;
+  exclusions?: ClientExclusions;
   search?: string;
   backend?: string;
   clientType?: string;
