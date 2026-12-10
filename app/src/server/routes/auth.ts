@@ -11,9 +11,8 @@ import type { AuthenticatedRequest, VaultTokenInfo } from '../types/index.js';
 const router = Router();
 const vaultClient = new VaultClient(config.vaultAddr, config.vaultSkipTlsVerify);
 
+// req.ip honours X-Forwarded-For only from trusted proxies (see app.set('trust proxy') in app.ts)
 function getClientIp(req: AuthenticatedRequest): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string') return forwarded.split(',')[0]!.trim();
   return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
