@@ -1,5 +1,7 @@
 import { Router, Response, NextFunction } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { config } from '../config/index.js';
 import { VaultClient, VaultError } from '../lib/vaultClient.js';
 import { getSystemToken, isSystemTokenConfigured } from '../lib/systemToken.js';
@@ -360,84 +362,281 @@ let nextSchedulerCheck: string | null = null;
 // Maximum interval between scheduler checks (fallback / safety net)
 const SCHEDULER_INTERVAL_MS = 60 * 1000;
 
+// ── Rotation registry ────────────────────────────────────────────────────────
+// Secrets with a valid rotate-interval, keyed by "mount/subPath". Built once at
+// startup and then kept current from audit write events, so the scheduler never
+// has to scan every secret's metadata.
+
+interface RotationRegistration {
+  mount: string;
+  subPath: string;
+  intervalMs: number;
+  customMetadata: Record<string, string>;
+  updatedTime: string;
+}
+
+const rotationRegistry = new Map<string, RotationRegistration>();
+let registryMounts: string[] | null = null; // null until the initial scan succeeds
+
+// Runs registry reads and rotation writes one at a time, so a metadata read that started
+// before a rotation can't overwrite the registry entry that the rotation just updated.
+let registryQueue: Promise<unknown> = Promise.resolve();
+function serializeRegistry<T>(task: () => Promise<T>): Promise<T> {
+  const run = registryQueue.then(task);
+  registryQueue = run.catch(() => undefined);
+  return run;
+}
+
+function registrationFromMetadata(
+  mount: string,
+  subPath: string,
+  customMetadata: Record<string, string> | null | undefined,
+  updatedTime: string
+): RotationRegistration | null {
+  if (!customMetadata) return null;
+  const intervalMs = customMetadata['rotate-interval'] ? parseInterval(customMetadata['rotate-interval']) : null;
+  if (!intervalMs) return null;
+  return { mount, subPath, intervalMs, customMetadata, updatedTime };
+}
+
+function dueAt(reg: RotationRegistration): number {
+  const baseTime = reg.customMetadata['last-rotated'] || reg.updatedTime;
+  return new Date(baseTime).getTime() + reg.intervalMs;
+}
+
+/** Re-read one secret's metadata and update the registry. A 404 removes it. Other errors throw. */
+async function refreshRotationRegistration(mount: string, subPath: string): Promise<RotationRegistration | null> {
+  const fullPath = `${mount}/${subPath}`;
+  const sysToken = await getSystemToken();
+  let meta: { custom_metadata: Record<string, string> | null; updated_time: string };
+  try {
+    const resp = await vaultClient.get<{ data: { custom_metadata: Record<string, string> | null; updated_time: string } }>(
+      `/${mount}/metadata/${subPath}`,
+      sysToken
+    );
+    meta = resp.data;
+  } catch (err) {
+    if (err instanceof VaultError && err.statusCode === 404) {
+      rotationRegistry.delete(fullPath);
+      return null;
+    }
+    throw err;
+  }
+  const reg = registrationFromMetadata(mount, subPath, meta.custom_metadata, meta.updated_time);
+  if (reg) rotationRegistry.set(fullPath, reg);
+  else rotationRegistry.delete(fullPath);
+  return reg;
+}
+
+const REGISTRY_FILE = 'rotation-registry.json';
+// The initial scan reads every secret, so it is rate limited and only runs when no saved registry exists.
+const SCAN_CONCURRENCY = 8;
+const SCAN_RATE_PER_SEC = 50;
+const SCAN_MAX_ATTEMPTS = 3;
+
+let registryBuild: Promise<void> | null = null;
+const registryAuditBuffer = new Set<string>(); // audit paths seen while the initial scan runs
+let nextScanSlot = 0;
+
+function registryFilePath(): string {
+  return path.join(config.configStoragePath || path.resolve(process.cwd(), 'data'), REGISTRY_FILE);
+}
+
+/** Load the saved registry from disk. Returns false if there is none or it can't be read. */
+function loadRegistry(): boolean {
+  try {
+    const saved = JSON.parse(fs.readFileSync(registryFilePath(), 'utf8')) as {
+      mounts: string[];
+      entries: RotationRegistration[];
+    };
+    rotationRegistry.clear();
+    for (const reg of saved.entries) rotationRegistry.set(`${reg.mount}/${reg.subPath}`, reg);
+    registryMounts = saved.mounts;
+    console.log(`[Rotation] Loaded ${rotationRegistry.size} registered secrets from disk`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Save the registry. Does nothing until the registry is complete. */
+function saveRegistry(): void {
+  if (!registryMounts) return;
+  const file = registryFilePath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ mounts: registryMounts, entries: [...rotationRegistry.values()] }));
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+/** Spaces out scan reads so they never exceed SCAN_RATE_PER_SEC. */
+async function throttleScanRead(): Promise<void> {
+  const now = Date.now();
+  const slot = Math.max(now, nextScanSlot);
+  nextScanSlot = slot + 1000 / SCAN_RATE_PER_SEC;
+  if (slot > now) await new Promise(resolve => setTimeout(resolve, slot - now));
+}
+
+async function refreshWithRetry(mount: string, subPath: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await throttleScanRead();
+      await refreshRotationRegistration(mount, subPath);
+      return;
+    } catch (err) {
+      if (attempt >= SCAN_MAX_ATTEMPTS) throw err;
+      await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+    }
+  }
+}
+
+/** Start the initial full scan in the background. A no-op if the registry exists or a scan is running. */
+function startRegistryBuild(): void {
+  if (registryMounts || registryBuild) return;
+  registryBuild = buildRotationRegistry().finally(() => {
+    registryBuild = null;
+  });
+}
+
+async function buildRotationRegistry(): Promise<void> {
+  try {
+    const sysToken = await getSystemToken();
+    const mounts = await getKvV2Mounts(sysToken);
+    const secrets: Array<{ mount: string; subPath: string }> = [];
+    for (const mount of mounts) {
+      for (const subPath of await listAllSecrets(mount, '', sysToken)) secrets.push({ mount, subPath });
+    }
+    console.log(`[Rotation] Scanning ${secrets.length} secrets for rotate-interval metadata`);
+
+    let next = 0;
+    const scan = { failure: null as unknown };
+    const worker = async () => {
+      while (next < secrets.length && !scan.failure) {
+        const { mount, subPath } = secrets[next++]!;
+        try {
+          await refreshWithRetry(mount, subPath);
+        } catch (err) {
+          scan.failure = err;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: SCAN_CONCURRENCY }, worker));
+    if (scan.failure) throw scan.failure;
+
+    registryMounts = mounts;
+    saveRegistry();
+    console.log(`[Rotation] Registry built: ${rotationRegistry.size} secrets with rotate-interval`);
+
+    const buffered = [...registryAuditBuffer];
+    registryAuditBuffer.clear();
+    await onRotationAuditWrites(buffered);
+  } catch (err) {
+    console.error('[Rotation] Could not build rotation registry:', err instanceof Error ? err.message : err);
+  }
+}
+
+/** Called by the audit watcher with the paths of write requests. Only touches registered secrets. */
+export async function onRotationAuditWrites(auditPaths: string[]): Promise<void> {
+  if (!registryMounts) {
+    // Keep writes seen during the initial scan so they can be replayed when it finishes
+    if (registryBuild) for (const auditPath of auditPaths) registryAuditBuffer.add(auditPath);
+    return;
+  }
+  const targets = new Map<string, { mount: string; subPath: string }>();
+  for (const auditPath of new Set(auditPaths)) {
+    for (const mount of registryMounts) {
+      const metaPrefix = `${mount}/metadata/`;
+      const dataPrefix = `${mount}/data/`;
+      let subPath = '';
+      if (auditPath.startsWith(metaPrefix)) {
+        subPath = auditPath.slice(metaPrefix.length);
+      } else if (auditPath.startsWith(dataPrefix) && rotationRegistry.has(`${mount}/${auditPath.slice(dataPrefix.length)}`)) {
+        // Data writes change updated_time, which sets the next due time for unrotated secrets
+        subPath = auditPath.slice(dataPrefix.length);
+      }
+      if (subPath) {
+        targets.set(`${mount}/${subPath}`, { mount, subPath });
+        break;
+      }
+    }
+  }
+  for (const { mount, subPath } of targets.values()) {
+    try {
+      await serializeRegistry(() => refreshRotationRegistration(mount, subPath));
+    } catch (err) {
+      console.error(`[Rotation] Could not refresh ${mount}/${subPath}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  if (targets.size > 0) saveRegistry();
+}
+
 async function runRotationCheck(): Promise<void> {
   if (!isSystemTokenConfigured()) return;
   const rotationStart = process.hrtime.bigint();
 
   try {
-    const sysToken = await getSystemToken();
-    const kvMounts = await getKvV2Mounts(sysToken);
-    const now = Date.now();
-    let scheduledCount = 0;
-
-    for (const mount of kvMounts) {
-      const allPaths = await listAllSecrets(mount, '', sysToken);
-      for (const secretPath of allPaths) {
-        try {
-          const metadata = await getSecretMetadata(mount, secretPath, sysToken);
-          if (!metadata?.custom_metadata) continue;
-
-          const rotateInterval = metadata.custom_metadata['rotate-interval'];
-          if (!rotateInterval) continue;
-
-          const intervalMs = parseInterval(rotateInterval);
-          if (!intervalMs) continue;
-          scheduledCount++;
-
-          const lastRotated = metadata.custom_metadata['last-rotated'];
-          const baseTime = lastRotated
-            ? new Date(lastRotated).getTime()
-            : new Date(metadata.updated_time).getTime();
-
-          if (baseTime + intervalMs > now) continue; // Not due yet
-
-          // Rotation is due — rotate configured keys with per-key charset support
-          const defaultCharset = metadata.custom_metadata['rotate-format'] || DEFAULT_CHARSET;
-
-          // Parse rotate-keys config
-          const rotateKeysRaw = metadata.custom_metadata['rotate-keys'] || '';
-          const configuredKeys = (rotateKeysRaw === '*' || !rotateKeysRaw)
-            ? null
-            : rotateKeysRaw.split(',').map(k => k.trim()).filter(Boolean);
-
-          let existingData: Record<string, unknown> = {};
-          try {
-            const existing = await vaultClient.get<{
-              data: { data: Record<string, unknown> };
-            }>(`/${mount}/data/${secretPath}`, sysToken);
-            existingData = existing.data.data ?? {};
-          } catch {
-            continue; // Can't read, skip
-          }
-
-          const keysToRotate = configuredKeys
-            ? configuredKeys.filter(k => k in existingData)
-            : Object.keys(existingData);
-
-          const updates: Record<string, unknown> = { ...existingData };
-          for (const key of keysToRotate) {
-            const keyCharset = metadata.custom_metadata[`rotate-format-${key}`] || defaultCharset;
-            updates[key] = generatePassword(32, keyCharset);
-          }
-
-          await vaultClient.post(`/${mount}/data/${secretPath}`, sysToken, { data: updates });
-
-          const rotatedAt = new Date().toISOString();
-          await vaultClient.post(`/${mount}/metadata/${secretPath}`, sysToken, {
-            custom_metadata: {
-              ...metadata.custom_metadata,
-              'last-rotated': rotatedAt,
-            },
-          });
-
-          console.log(`[Rotation] Rotated secrets at ${mount}/${secretPath}`);
-          rotationSecretsRotated.inc();
-        } catch (err) {
-          console.error(`[Rotation] Error rotating ${mount}/${secretPath}:`, err instanceof Error ? err.message : err);
-        }
-      }
+    if (!registryMounts) {
+      startRegistryBuild();
+      return;
     }
-    rotationScheduledCount.set(scheduledCount);
+    const sysToken = await getSystemToken();
+    rotationScheduledCount.set(rotationRegistry.size);
+
+    const now = Date.now();
+    const dueEntries = [...rotationRegistry.values()].filter(reg => dueAt(reg) <= now);
+    for (const cached of dueEntries) await serializeRegistry(async () => {
+      const { mount, subPath } = cached;
+      try {
+        // Re-check against current metadata before writing anything
+        const reg = await refreshRotationRegistration(mount, subPath);
+        if (!reg || dueAt(reg) > Date.now()) return;
+        const meta = reg.customMetadata;
+
+        // Rotation is due — rotate configured keys with per-key charset support
+        const defaultCharset = meta['rotate-format'] || DEFAULT_CHARSET;
+
+        // Parse rotate-keys config
+        const rotateKeysRaw = meta['rotate-keys'] || '';
+        const configuredKeys = (rotateKeysRaw === '*' || !rotateKeysRaw)
+          ? null
+          : rotateKeysRaw.split(',').map(k => k.trim()).filter(Boolean);
+
+        let existingData: Record<string, unknown> = {};
+        try {
+          const existing = await vaultClient.get<{
+            data: { data: Record<string, unknown> };
+          }>(`/${mount}/data/${subPath}`, sysToken);
+          existingData = existing.data.data ?? {};
+        } catch {
+          return; // Can't read, skip
+        }
+
+        const keysToRotate = configuredKeys
+          ? configuredKeys.filter(k => k in existingData)
+          : Object.keys(existingData);
+
+        const updates: Record<string, unknown> = { ...existingData };
+        for (const key of keysToRotate) {
+          const keyCharset = meta[`rotate-format-${key}`] || defaultCharset;
+          updates[key] = generatePassword(32, keyCharset);
+        }
+
+        await vaultClient.post(`/${mount}/data/${subPath}`, sysToken, { data: updates });
+
+        const rotatedAt = new Date().toISOString();
+        const newMeta = { ...meta, 'last-rotated': rotatedAt };
+        await vaultClient.post(`/${mount}/metadata/${subPath}`, sysToken, {
+          custom_metadata: newMeta,
+        });
+        // Update now so the next scheduling pass doesn't see this secret as still due
+        rotationRegistry.set(`${mount}/${subPath}`, { ...reg, customMetadata: newMeta });
+        saveRegistry();
+
+        console.log(`[Rotation] Rotated secrets at ${mount}/${subPath}`);
+        rotationSecretsRotated.inc();
+      } catch (err) {
+        console.error(`[Rotation] Error rotating ${mount}/${subPath}:`, err instanceof Error ? err.message : err);
+      }
+    });
     rotationRunsTotal.inc({ result: 'success' });
     rotationDurationSeconds.observe({ result: 'success' }, Number(process.hrtime.bigint() - rotationStart) / 1e9);
   } catch (err) {
@@ -450,41 +649,25 @@ async function runRotationCheck(): Promise<void> {
   // nextSchedulerCheck is updated by scheduleNextCheck() after this function returns
 }
 
-/** Schedule the next rotation check using the earliest due time across all secrets. */
+/** Schedule the next rotation check using the earliest due time across registered secrets. */
 async function scheduleNextCheck(): Promise<void> {
   if (!isSystemTokenConfigured()) return;
 
   let delayMs = SCHEDULER_INTERVAL_MS;
 
-  try {
-    const sysToken = await getSystemToken();
-    const kvMounts = await getKvV2Mounts(sysToken);
+  if (registryMounts) {
     const now = Date.now();
     let earliest = now + SCHEDULER_INTERVAL_MS;
-
-    for (const mount of kvMounts) {
-      const allPaths = await listAllSecrets(mount, '', sysToken);
-      for (const secretPath of allPaths) {
-        const metadata = await getSecretMetadata(mount, secretPath, sysToken);
-        if (!metadata?.custom_metadata) continue;
-        const rotateInterval = metadata.custom_metadata['rotate-interval'];
-        if (!rotateInterval) continue;
-        const intervalMs = parseInterval(rotateInterval);
-        if (!intervalMs) continue;
-        const lastRotated = metadata.custom_metadata['last-rotated'];
-        const baseTime = lastRotated
-          ? new Date(lastRotated).getTime()
-          : new Date(metadata.updated_time).getTime();
-        const dueAt = baseTime + intervalMs;
-        if (dueAt < earliest) earliest = dueAt;
-      }
+    for (const reg of rotationRegistry.values()) {
+      const due = dueAt(reg);
+      if (due < earliest) earliest = due;
     }
-
     delayMs = Math.max(1000, earliest - now);
-  } catch {
-    // Fall back to fixed interval on error
+  } else {
+    startRegistryBuild();
   }
 
+  if (rotationTimerId) clearTimeout(rotationTimerId);
   rotationTimerId = setTimeout(() => {
     runRotationCheck()
       .catch(err => {
@@ -503,6 +686,7 @@ export function startRotationScheduler(): void {
   if (rotationTimerId) return;
 
   console.log('[Rotation] Starting rotation scheduler (smart scheduling)');
+  loadRegistry();
 
   // Run immediately on startup to catch any missed rotations, then smart-schedule
   runRotationCheck()
@@ -576,7 +760,10 @@ router.post(
         { custom_metadata: newMeta }
       );
 
-      // Reschedule so the new entry is picked up promptly
+      // Update the registry now so the scheduler picks up the new entry promptly
+      await refreshRotationRegistration(mount, subPath).catch(err => {
+        console.error(`[Rotation] Could not refresh ${secretFullPath}:`, err instanceof Error ? err.message : err);
+      });
       scheduleNextCheck().catch(() => {});
 
       res.json({ success: true, path: secretFullPath });
@@ -630,6 +817,10 @@ router.delete(
         token,
         { custom_metadata: meta }
       );
+
+      await refreshRotationRegistration(mount, subPath).catch(err => {
+        console.error(`[Rotation] Could not refresh ${secretFullPath}:`, err instanceof Error ? err.message : err);
+      });
 
       res.json({ success: true, path: secretFullPath });
     } catch (error) {

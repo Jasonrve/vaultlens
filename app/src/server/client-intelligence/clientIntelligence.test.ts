@@ -5,7 +5,7 @@ import { classifyActivityError, countingDisabled, parseActivityExport, parseActi
 import { parseAwsArn, resetClaimMap, resolveIdentity, sanitizeMetadata } from './resolvers.js';
 import { ClientIntelStore, GRACE_MS, MAX_UNATTRIBUTED_KEYS, pairAuditEntries, type RawAudit } from './store.js';
 import { ClientIntelService, coverageFor, ipMatches, type Ctx, type Deps } from './service.js';
-import { csvCell, csvChunks, jsonChunks } from './export.js';
+import { csvCell, csvChunks, htmlChunks, jsonChunks } from './export.js';
 
 const ctx: Ctx = { token: 't', principal: 'p' };
 const NOW = Date.parse('2026-06-15T12:00:00Z');
@@ -197,6 +197,42 @@ test('service joins audit to activity by entity id; identical alias names on dif
   assert.ok(s.unattributed! >= 3); // token, weird, anonymous
 });
 
+test('unauthenticated login attempts use recent audit paths without attributing the IP to a backend', async () => {
+  const request = (id: string, path: string, ip = '10.0.0.1'): RawAudit => ({
+    type: 'request', time: '2026-06-15T11:00:00Z', request: { id, path, remote_address: ip },
+  });
+  const entries: RawAudit[] = [
+    request('k', 'auth/team/k8s/login'), request('u', 'auth/users/login/alice'),
+    request('health', 'sys/health'), request('config', 'auth/team/k8s/config'),
+    request('nested', 'auth/team/login/config'), request('other', 'auth/users/login/bob', '10.0.0.2'),
+    request('success', 'auth/users/login/alice', '10.0.0.3'),
+    request('no-ip', 'auth/users/login/alice', ''),
+    { type: 'response', request: { id: 'success' }, response: { auth: { entity_id: 'signed-in' } } },
+  ];
+  const { service } = await svc({ loadMounts: async () => ({
+    team: { path: 'auth/team/', type: 'approle' },
+    nested: { path: 'auth/team/login/', type: 'jwt' },
+    k8s: { path: 'auth/team/k8s/', type: 'kubernetes' },
+    users: { path: 'auth/users/', type: 'userpass' },
+  }) }, entries);
+  await service.ingest();
+  const query = { days: 1, limit: 50 };
+  const client = (await service.list(ctx, query)).clients.find((c) => c.id === 'anon:10.0.0.1')!;
+  assert.equal(client.auth.type, 'unknown');
+  assert.equal(client.source.confidence, 'unknown');
+  assert.equal(client.source.fields.find((f) => f.key === 'attemptedAuth')?.value, 'kubernetes (auth/team/k8s/), userpass (auth/users/)');
+  assert.equal(client.activity.requests, 5);
+  assert.ok((await service.list(ctx, { ...query, search: 'auth/team/k8s/' })).clients.some((c) => c.id === client.id));
+  assert.equal((await service.list(ctx, { ...query, backend: 'kubernetes' })).clients.some((c) => c.id === client.id), false);
+  assert.equal((await service.list(ctx, query)).clients.some((c) => c.id === 'anon:10.0.0.3'), false);
+  assert.equal((await service.list(ctx, query)).clients.find((c) => c.id === 'anon:unknown')!.source.fields.length, 0);
+  const excluded = { clients: [], auths: [], roles: [], ips: ['10.0.0.1'] };
+  assert.equal((await service.list(ctx, { ...query, exclusions: excluded })).clients.some((c) => c.id === client.id), false);
+  entries.length = 0;
+  service.invalidate();
+  assert.equal((await service.list(ctx, query)).clients.find((c) => c.id === client.id)!.source.primaryIdentifier, 'unresolved (see audit logs)');
+});
+
 test('filters: backend, mount, namespace search, ARN/account search, CIDR, unidentified, confidence', async () => {
   const entries = [...aud('1', '2026-06-15T11:00:00Z', { entity: 'e-k8s', ip: '10.42.18.21' })];
   const { service } = await svc({}, entries);
@@ -262,14 +298,87 @@ test('activity cache is per principal; audit-only clients are still addressable'
 });
 
 test('detail for an activity client includes audit evidence', async () => {
-  const entries = aud('r-1', '2026-06-15T11:00:00Z', { entity: 'e-k8s', ip: '10.0.0.9' });
+  const entries = [
+    ...aud('r-1', '2026-06-15T11:00:00Z', { entity: 'e-k8s', ip: '10.0.0.9' }),
+    ...aud('old', '2026-06-13T11:00:00Z', { entity: 'e-k8s' }),
+  ];
   const { service } = await svc({}, entries);
   await service.ingest();
   const d = (await service.detail(ctx, 'e-k8s', 30))!;
   assert.equal(d.evidence[0]!.requestId, 'r-1');
   assert.equal(d.evidence[0]!.ip, '10.0.0.9');
-  assert.equal(d.history.length, 1);
+  assert.deepEqual((await service.detail(ctx, 'e-k8s', 1))!.evidence.map((e) => e.requestId), ['r-1']);
+  assert.equal(d.history.length, 2);
   assert.equal(await service.detail(ctx, 'nope', 30), undefined);
+});
+
+test('exclusions consistently filter clients and per-IP traffic across summaries, charts, detail and exports', async () => {
+  const entries = [
+    ...aud('keep', '2026-06-15T11:00:00Z', { entity: 'e-k8s', ip: '10.0.0.2' }),
+    ...aud('exclude', '2026-06-15T10:00:00Z', { entity: 'e-k8s', ip: '10.0.0.1', err: 'denied' }),
+    ...aud('old', '2026-05-26T11:00:00Z', { entity: 'e-k8s', ip: '10.0.0.1' }),
+    ...aud('aws', '2026-06-15T11:00:00Z', { entity: 'e-aws', ip: '10.0.0.3' }),
+  ];
+  const { service } = await svc({}, entries);
+  await service.ingest();
+  const exclusions = { clients: [], auths: [], roles: [], ips: ['10.0.0.1'] };
+  const q = { days: 30, exclusions };
+  const result = await service.all(ctx, q);
+  const k = result.clients.find((c) => c.id === 'e-k8s')!;
+  assert.equal(k.activity.requests, 1);
+  assert.equal(k.activity.observedErrors, 0);
+  assert.deepEqual(k.network.observedIps, ['10.0.0.2']);
+  assert.equal((await service.summary(ctx, 30, exclusions)).uniqueIps, 2);
+  assert.equal((await service.top(ctx, 30, 10, exclusions)).totalRequests, 2);
+  assert.equal((await service.activity(ctx, 30, undefined, 'day', exclusions)).points.reduce((n, p) => n + p.total, 0), 2);
+  const detail = (await service.detail(ctx, 'e-k8s', 30, exclusions))!;
+  assert.deepEqual(detail.evidence.map((e) => e.requestId), ['keep']);
+  assert.equal(detail.history.reduce((n, h) => n + h.requests, 0), 1);
+  assert.ok(![...csvChunks(result.clients)].join('').includes('10.0.0.1'));
+  assert.equal((await service.all(ctx, { days: 30 })).clients.find((c) => c.id === 'e-k8s')!.activity.requests, 3);
+
+  for (const excluded of [
+    { ...exclusions, clients: ['e-k8s'] },
+    { ...exclusions, auths: ['type:kubernetes'] },
+    { ...exclusions, roles: [JSON.stringify(['auth/aws-prod/', 'billing'])] },
+  ]) {
+    const id = excluded.roles.length ? 'e-aws' : 'e-k8s';
+    assert.ok(!(await service.all(ctx, { days: 30, exclusions: excluded })).clients.some((c) => c.id === id));
+    assert.ok(!(await service.top(ctx, 30, 10, excluded)).clients.some((c) => c.id === id));
+    assert.equal(await service.detail(ctx, id, 30, excluded), undefined);
+  }
+  const withoutK8s = { ...exclusions, auths: ['mount:auth/kubernetes/'] };
+  assert.ok(!(await service.backends(ctx, 30, withoutK8s)).backends.some((b) => b.type === 'kubernetes'));
+  assert.equal((await service.activity(ctx, 30, undefined, 'day', withoutK8s)).points.reduce((n, p) => n + p.total, 0), 1);
+  assert.equal((await service.summary(ctx, 30, withoutK8s)).uniqueClients, 4);
+});
+
+test('HTML report escapes untrusted values and includes graphs and inventory filters', async () => {
+  const { service } = await svc();
+  const { clients } = await service.all(ctx, { days: 30 });
+  clients[0]!.displayName = '<script>alert(1)</script>';
+  const output = [...htmlChunks(clients, await service.activity(ctx, 30), await service.backends(ctx, 30), { days: 30, search: '<img>' }, false)].join('');
+  assert.ok(output.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(output.includes('search: &lt;img&gt;'));
+  assert.ok(!output.includes('<script>'));
+  assert.ok(output.includes('Audit requests over time'));
+  assert.ok(output.includes('Clients by auth backend'));
+  assert.ok(output.includes('<svg'));
+});
+
+test('excluding one mount hides an entity shared with another mount', async () => {
+  const activity = await parseActivityExport([
+    JSON.stringify(rec({ client_id: 'shared', mount_path: 'auth/kubernetes/', mount_accessor: 'auth_k8s', entity_alias_name: 'one' })),
+    JSON.stringify(rec({ client_id: 'shared', mount_path: 'auth/aws/', mount_accessor: 'auth_aws', mount_type: 'aws', entity_alias_name: 'two' })),
+  ]);
+  const { service } = await svc({
+    loadActivity: async () => ({ status: { available: true, exportAvailable: true }, clients: activity, total: 1, months: [] }),
+  }, aud('shared-request', '2026-06-15T11:00:00Z', { entity: 'shared' }));
+  await service.ingest();
+  const exclusions = { clients: [], auths: ['mount:auth/kubernetes/'], roles: [], ips: [] };
+  assert.equal((await service.all(ctx, { days: 30, exclusions })).clients.length, 0);
+  assert.equal((await service.top(ctx, 30, 10, exclusions)).totalRequests, 0);
+  assert.equal((await service.activity(ctx, 30, undefined, 'day', exclusions)).points.length, 0);
 });
 
 test('ipMatches handles exact, CIDR and invalid input', () => {

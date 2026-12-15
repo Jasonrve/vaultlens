@@ -594,8 +594,8 @@ export default function CertificatesPage() {
               <div className="pki-certificate-summary">
                 <aside>
                   <dl>
-                    <dt>Valid from</dt><dd>{new Date(detail.certificate.notBefore).toISOString().replace("T", " ").replace(".000Z", " UTC")}</dd>
-                    <dt>Expires at</dt><dd>{new Date(detail.certificate.notAfter).toISOString().replace("T", " ").replace(".000Z", " UTC")}</dd>
+                    <dt>Valid from</dt><dd>{new Date(detail.certificate.notBefore).toLocaleString()}</dd>
+                    <dt>Expires at</dt><dd>{new Date(detail.certificate.notAfter).toLocaleString()}</dd>
                     <dt>{detail.certificate.notAfter <= Date.now() ? "Time since expiry" : detail.certificate.notBefore > Date.now() ? "Valid in" : "Time remaining"}</dt><dd className={`pki-detail-duration ${certificateExpiry(detail.certificate).tone}`}>{certificateExpiry(detail.certificate).days.replace("in ", "").replace("d", " days")}</dd>
                   </dl>
                 </aside>

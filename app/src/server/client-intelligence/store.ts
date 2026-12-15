@@ -223,7 +223,7 @@ export class ClientIntelStore {
   }
 
   /** Per-client aggregates for the window; windows use whole hour buckets (daily rows count as hour 23 of their day). */
-  aggregate(days: number, now = Date.now()): ClientAgg[] {
+  aggregate(days: number, now = Date.now(), excludedIps: string[] = []): ClientAgg[] {
     const h = (ms: number) => new Date(now - ms).toISOString().slice(0, 13);
     const since = h(days * DAY_MS);
     const lo = since < h(30 * DAY_MS) ? since : h(30 * DAY_MS); // 30d counts are always reported
@@ -238,8 +238,8 @@ export class ClientIntelStore {
             SUM(CASE WHEN t>=@h24 THEN requests END) r24, SUM(CASE WHEN t>=@h7 THEN requests END) r7,
             SUM(CASE WHEN t>=@h30 THEN requests END) r30,
             MIN(CASE WHEN t>=@since THEN first_at END) f, MAX(CASE WHEN t>=@since THEN last_at END) l
-          FROM u GROUP BY client_key, ip HAVING r > 0) g LEFT JOIN clients c ON c.client_key=g.key`)
-      .all({ lo, loDay: lo.slice(0, 10), since, h24: h(DAY_MS), h7: h(7 * DAY_MS), h30: h(30 * DAY_MS) }) as unknown as {
+          FROM u WHERE ip NOT IN (SELECT value FROM json_each(@excludedIps)) GROUP BY client_key, ip HAVING r > 0) g LEFT JOIN clients c ON c.client_key=g.key`)
+      .all({ lo, loDay: lo.slice(0, 10), since, h24: h(DAY_MS), h7: h(7 * DAY_MS), h30: h(30 * DAY_MS), excludedIps: JSON.stringify(excludedIps) }) as unknown as {
       key: string; ip: string; dn: string; eid: string; role: string; r: number; e: number | null;
       r24: number | null; r7: number | null; r30: number | null; f: string; l: string;
     }[];
@@ -263,15 +263,15 @@ export class ClientIntelStore {
   }
 
   /** Requests per UTC day (or hour) per client for the window (charts and per-client history). */
-  daily(days: number, now = Date.now(), bucket: 'day' | 'hour' = 'day'): { day: string; key: string; requests: number }[] {
+  daily(days: number, now = Date.now(), bucket: 'day' | 'hour' = 'day', excludedIps: string[] = []): { day: string; key: string; requests: number }[] {
     const since = new Date(now - days * DAY_MS).toISOString().slice(0, 13);
     const hourly = this.db
-      .prepare('SELECT substr(hour,1,?) day, client_key key, SUM(requests) requests FROM buckets WHERE hour>=? GROUP BY day, client_key')
-      .all(bucket === 'hour' ? 13 : 10, since) as unknown as { day: string; key: string; requests: number }[];
+      .prepare('SELECT substr(hour,1,?) day, client_key key, SUM(requests) requests FROM buckets WHERE hour>=? AND ip NOT IN (SELECT value FROM json_each(?)) GROUP BY day, client_key')
+      .all(bucket === 'hour' ? 13 : 10, since, JSON.stringify(excludedIps)) as unknown as { day: string; key: string; requests: number }[];
     if (bucket === 'hour') return hourly; // hourly rows always cover the hourly view
     const rolled = this.db
-      .prepare('SELECT day, client_key key, SUM(requests) requests FROM buckets_daily WHERE day>=? GROUP BY day, client_key')
-      .all(since.slice(0, 10)) as unknown as { day: string; key: string; requests: number }[];
+      .prepare('SELECT day, client_key key, SUM(requests) requests FROM buckets_daily WHERE day>=? AND ip NOT IN (SELECT value FROM json_each(?)) GROUP BY day, client_key')
+      .all(since.slice(0, 10), JSON.stringify(excludedIps)) as unknown as { day: string; key: string; requests: number }[];
     return [...rolled, ...hourly]; // disjoint: a UTC day is either rolled up or still hourly
   }
 

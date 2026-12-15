@@ -1,4 +1,40 @@
 {
+  "0.17.0": {
+    "date": "2026-12-10",
+    "highlights": [
+      "Client Intelligence shows recent client audit events",
+      "Filter Client Intelligence and export reports with graphs",
+      "See recent login methods attempted by unidentified clients",
+      "Lower background Vault request volume"
+    ],
+    "sections": {
+      "New": [],
+      "Improved": [
+        {
+          "title": "Unauthenticated login attempts",
+          "description": "See which auth methods were recently attempted from an unidentified source IP, without mistaking those attempts for a verified client."
+        },
+        {
+          "title": "Client Intelligence exclusions and reports",
+          "description": "Exclude selected clients, auth methods, roles or IPs from the dashboard. Download the filtered view as CSV or an HTML report with graphs."
+        },
+        {
+          "title": "Client audit visibility",
+          "description": "Open a client's Audits tab to inspect recent requests, their source IPs and whether an error was observed."
+        },
+        {
+          "title": "Lower background Vault request volume",
+          "description": "Secret rotation now saves its schedule to disk and updates it from Vault audit events, so Vault is no longer read for every secret each minute. The first build of a large vault is throttled in the background and does not slow down rotations. Client Intelligence no longer shows a steady stream of system token requests when nobody is using VaultLens."
+        }
+      ],
+      "Fixed": [
+        {
+          "title": "Local time display",
+          "description": "Certificate validity dates and Client Intelligence hourly charts now show times in your browser's local time zone instead of UTC."
+        }
+      ]
+    }
+  },
   "0.16.2": {
     "date": "2026-12-08",
     "highlights": [
@@ -8,10 +44,10 @@
       "New": [],
       "Improved": [],
       "Fixed": [
-                  {
-                    "title": "Startup crash on Kubernetes",
-                    "description": "VaultLens no longer fails to start with 'unable to open database file' when the container's root filesystem is read-only."
-                  }
+        {
+          "title": "Startup crash on Kubernetes",
+          "description": "VaultLens no longer fails to start with 'unable to open database file' when the container's root filesystem is read-only."
+        }
       ]
     }
   },

@@ -57,6 +57,7 @@ export default function ClientTable(p: Props) {
               const [l1, l2] = c.source.primaryIdentifier.split('\n');
               const ips = c.network.observedIps;
               const active = (c.activity.requests24h ?? 0) > 0;
+              const attempts = c.source.fields.find((f) => f.key === 'attemptedAuth')?.value;
               return (
                 <tr
                   key={c.id} className="ci-row" style={{ ['--i' as string]: i }} tabIndex={0} aria-selected={p.selectedId === c.id} data-testid="client-row" data-client-id={c.id}
@@ -69,7 +70,10 @@ export default function ClientTable(p: Props) {
                       <span className="truncate font-medium" title={c.displayName}>{c.displayName}</span>
                     </span>
                   </td>
-                  <td><span className="flex items-center gap-2 whitespace-nowrap"><BackendIcon type={c.auth.type} className="h-[18px] w-[18px]" />{backendLabel(c.auth.type)}</span></td>
+                  <td>
+                    <span className="flex items-center gap-2 whitespace-nowrap"><BackendIcon type={c.auth.type} className="h-[18px] w-[18px]" />{backendLabel(c.auth.type)}</span>
+                    {attempts && <span className="ci-muted block max-w-[170px] truncate text-[11px]" title={`Recent login attempts: ${attempts}`}>Attempts: {attempts}</span>}
+                  </td>
                   <td className="max-w-[160px]">
                     {c.auth.role
                       ? <span className="ci-chip block truncate" title={c.auth.role}>{c.auth.role}</span>

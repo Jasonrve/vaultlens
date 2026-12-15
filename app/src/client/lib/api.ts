@@ -1475,27 +1475,33 @@ export async function pkiCheckSource(id: string) {
 // ── Client Intelligence ───────────────────────────────────────────────────────
 function ciParams(q: Partial<ClientQuery>): URLSearchParams {
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '' && v !== false) p.set(k, String(v));
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '' && v !== false) p.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
   return p;
 }
 
-export async function getClientSummary(days: number): Promise<ClientSummary> {
-  return (await api.get<ClientSummary>('/client-intelligence/summary', { params: { days } })).data;
+export async function getClientSummary(days: number, exclusions?: ClientQuery['exclusions']): Promise<ClientSummary> {
+  return (await api.get<ClientSummary>(`/client-intelligence/summary?${ciParams({ days, exclusions })}`)).data;
 }
 export async function getClients(q: Partial<ClientQuery>): Promise<ClientListResponse> {
   return (await api.get<ClientListResponse>(`/client-intelligence/clients?${ciParams(q)}`)).data;
 }
-export async function getClientBackends(days: number): Promise<BackendsResponse> {
-  return (await api.get<BackendsResponse>('/client-intelligence/backends', { params: { days } })).data;
+type ClientOptions = { clients: { id: string; name: string; mount?: string }[]; auths: { id: string; name: string; detail?: string }[]; roles: { id: string; name: string; detail?: string }[]; ips: string[] };
+export async function getClientOptions(days: number): Promise<ClientOptions> {
+  return (await api.get<ClientOptions>('/client-intelligence/options', { params: { days } })).data;
 }
-export async function getClientActivity(days: number, backend?: string, bucket: 'day' | 'hour' = 'day'): Promise<ActivityResponse> {
-  return (await api.get<ActivityResponse>('/client-intelligence/activity', { params: { days, backend, bucket } })).data;
+export async function getClientBackends(days: number, exclusions?: ClientQuery['exclusions']): Promise<BackendsResponse> {
+  return (await api.get<BackendsResponse>(`/client-intelligence/backends?${ciParams({ days, exclusions })}`)).data;
 }
-export async function getClientTop(days: number): Promise<TopResponse> {
-  return (await api.get<TopResponse>('/client-intelligence/top', { params: { days } })).data;
+export async function getClientActivity(days: number, backend?: string, bucket: 'day' | 'hour' = 'day', exclusions?: ClientQuery['exclusions']): Promise<ActivityResponse> {
+  const p = ciParams({ days, backend, exclusions }); p.set('bucket', bucket);
+  return (await api.get<ActivityResponse>(`/client-intelligence/activity?${p}`)).data;
 }
-export async function downloadTopExport(days: number, format: 'csv' | 'json'): Promise<void> {
-  const res = await api.get<Blob>('/client-intelligence/top/export', { params: { days, format, limit: 1000 }, responseType: 'blob' });
+export async function getClientTop(days: number, exclusions?: ClientQuery['exclusions']): Promise<TopResponse> {
+  return (await api.get<TopResponse>(`/client-intelligence/top?${ciParams({ days, exclusions })}`)).data;
+}
+export async function downloadTopExport(days: number, format: 'csv' | 'json', exclusions?: ClientQuery['exclusions']): Promise<void> {
+  const p = ciParams({ days, exclusions, limit: 1000 }); p.set('format', format);
+  const res = await api.get<Blob>(`/client-intelligence/top/export?${p}`, { responseType: 'blob' });
   const url = URL.createObjectURL(res.data);
   const a = document.createElement('a');
   a.href = url;
@@ -1503,13 +1509,14 @@ export async function downloadTopExport(days: number, format: 'csv' | 'json'): P
   a.click();
   URL.revokeObjectURL(url);
 }
-export async function getClientDetail(id: string, days: number): Promise<ClientDetailResponse> {
-  return (await api.get<ClientDetailResponse>(`/client-intelligence/clients/${encodeURIComponent(id)}`, { params: { days } })).data;
+export async function getClientDetail(id: string, days: number, exclusions?: ClientQuery['exclusions']): Promise<ClientDetailResponse> {
+  return (await api.get<ClientDetailResponse>(`/client-intelligence/clients/${encodeURIComponent(id)}?${ciParams({ days, exclusions })}`)).data;
 }
 /** Downloads the current filtered inventory; throws with the server message on failure. */
-export async function downloadClientExport(q: Partial<ClientQuery>, format: 'csv' | 'json'): Promise<{ partial: boolean }> {
+export async function downloadClientExport(q: Partial<ClientQuery>, format: 'csv' | 'json' | 'html', bucket?: 'hour' | 'day'): Promise<{ partial: boolean }> {
   const p = ciParams({ ...q, offset: undefined, limit: undefined });
   p.set('format', format);
+  if (bucket) p.set('bucket', bucket);
   const res = await api.get<Blob>(`/client-intelligence/export?${p}`, { responseType: 'blob' });
   const url = URL.createObjectURL(res.data);
   const a = document.createElement('a');

@@ -8,11 +8,11 @@ import { readRawAuditEntries } from './audit.js';
 import { MAX_BUFFER_ENTRIES } from '../lib/auditSocket.js';
 import { sanitizeMetadata } from '../client-intelligence/resolvers.js';
 import { classifyActivityError, countingDisabled, parseActivityExport, parseActivitySummary, streamLines } from '../client-intelligence/activity.js';
-import { csvChunks, jsonChunks, topCsv } from '../client-intelligence/export.js';
+import { csvChunks, htmlChunks, jsonChunks, topCsv } from '../client-intelligence/export.js';
 import { ClientIntelService, WINDOWS, type Ctx, type EntityInfo } from '../client-intelligence/service.js';
 import { ClientIntelStore, type RawAudit } from '../client-intelligence/store.js';
 import type { AuthenticatedRequest } from '../types/index.js';
-import type { ClientQuery, Confidence } from '../../shared/clientIntelligence.js';
+import type { ClientExclusions, ClientQuery, Confidence } from '../../shared/clientIntelligence.js';
 
 const router = Router();
 const vault = new VaultClient(config.vaultAddr, config.vaultSkipTlsVerify);
@@ -113,12 +113,28 @@ const ctxOf = (req: AuthenticatedRequest): Ctx => ({ token: req.vaultToken!, pri
 const str = (v: unknown) => (typeof v === 'string' && v ? v.slice(0, 200) : undefined);
 const CONF = new Set(['high', 'medium', 'low', 'unknown']);
 
+function parseExclusions(value: unknown): ClientExclusions | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length > 5000) throw new VaultError('Invalid exclusions', 400);
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { throw new VaultError('Invalid exclusions', 400); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new VaultError('Invalid exclusions', 400);
+  const obj = parsed as Record<string, unknown>;
+  const keys = ['clients', 'auths', 'roles', 'ips'] as const;
+  if (Object.keys(obj).some((k) => !keys.includes(k as typeof keys[number])) ||
+      keys.some((k) => !Array.isArray(obj[k]) || obj[k].length > 200 || obj[k].some((v: unknown) => typeof v !== 'string' || !v || v.length > 4000))) {
+    throw new VaultError('Invalid exclusions', 400);
+  }
+  return { clients: obj['clients'] as string[], auths: obj['auths'] as string[], roles: obj['roles'] as string[], ips: obj['ips'] as string[] };
+}
+
 function parseQuery(req: AuthenticatedRequest): ClientQuery {
   const q = req.query;
   const days = Number(q['days']);
   const sort = str(q['sort']);
   return {
     days: (WINDOWS as readonly number[]).includes(days) ? days : 30,
+    exclusions: parseExclusions(q['exclusions']),
     search: str(q['search']), backend: str(q['backend']), clientType: str(q['clientType']), mount: str(q['mount']),
     confidence: CONF.has(String(q['confidence'])) ? (q['confidence'] as Confidence) : undefined,
     unidentified: q['unidentified'] === 'true',
@@ -133,21 +149,38 @@ function parseQuery(req: AuthenticatedRequest): ClientQuery {
 type H = (req: AuthenticatedRequest, res: Response) => Promise<unknown>;
 const wrap = (h: H) => (req: AuthenticatedRequest, res: Response, next: NextFunction) => { h(req, res).catch(next); };
 
-router.get('/summary', wrap(async (req, res) => { await service.ingest().catch(() => undefined); res.json(await service.summary(ctxOf(req), parseQuery(req).days)); }));
+router.get('/summary', wrap(async (req, res) => { const q = parseQuery(req); await service.ingest().catch(() => undefined); res.json(await service.summary(ctxOf(req), q.days, q.exclusions)); }));
 router.get('/clients', wrap(async (req, res) => res.json(await service.list(ctxOf(req), parseQuery(req)))));
-router.get('/backends', wrap(async (req, res) => res.json(await service.backends(ctxOf(req), parseQuery(req).days))));
+router.get('/options', wrap(async (req, res) => {
+  const { clients } = await service.all(ctxOf(req), { days: parseQuery(req).days });
+  res.json({
+    clients: clients.map((c) => ({ id: c.id, name: c.displayName, mount: c.auth.mountPath })),
+    auths: [...new Map<string, { id: string; name: string; detail?: string }>(clients.flatMap((c) => [
+      [`type:${c.auth.type}`, { id: `type:${c.auth.type}`, name: `All ${c.auth.type} backends` }] as const,
+      ...(c.auth.mountPath ? [[`mount:${c.auth.mountPath}`, { id: `mount:${c.auth.mountPath}`, name: c.auth.mountPath, detail: c.auth.type }] as const] : []),
+    ])).values()],
+    roles: [...new Map(clients.filter((c) => c.auth.role).map((c) => {
+      const id = JSON.stringify([c.auth.mountPath ?? c.auth.type, c.auth.role]);
+      return [id, { id, name: c.auth.role!, detail: c.auth.mountPath ?? c.auth.type }] as const;
+    })).values()],
+    ips: [...new Set(clients.flatMap((c) => c.network.observedIps))].sort(),
+  });
+}));
+router.get('/backends', wrap(async (req, res) => { const q = parseQuery(req); res.json(await service.backends(ctxOf(req), q.days, q.exclusions)); }));
 const topLimit = (req: AuthenticatedRequest) => Math.min(Math.max(parseInt(String(req.query['limit'] ?? '10'), 10) || 10, 1), 1000);
-router.get('/top', wrap(async (req, res) => res.json(await service.top(ctxOf(req), parseQuery(req).days, topLimit(req)))));
+router.get('/top', wrap(async (req, res) => { const q = parseQuery(req); res.json(await service.top(ctxOf(req), q.days, topLimit(req), q.exclusions)); }));
 router.get('/top/export', wrap(async (req, res) => {
-  const t = await service.top(ctxOf(req), parseQuery(req).days, topLimit(req));
+  const q = parseQuery(req);
+  const t = await service.top(ctxOf(req), q.days, topLimit(req), q.exclusions);
   const json = req.query['format'] === 'json';
   res.setHeader('Content-Type', json ? 'application/json' : 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="vault-top-callers-${new Date().toISOString().slice(0, 10)}.${json ? 'json' : 'csv'}"`);
   res.send(json ? JSON.stringify(t) : topCsv(t));
 }));
-router.get('/activity', wrap(async (req, res) => res.json(await service.activity(ctxOf(req), parseQuery(req).days, str(req.query['backend']), req.query['bucket'] === 'hour' ? 'hour' : 'day'))));
+router.get('/activity', wrap(async (req, res) => { const q = parseQuery(req); res.json(await service.activity(ctxOf(req), q.days, q.backend, req.query['bucket'] === 'hour' ? 'hour' : 'day', q.exclusions)); }));
 router.get('/clients/:id', wrap(async (req, res) => {
-  const d = await service.detail(ctxOf(req), String(req.params['id']), parseQuery(req).days);
+  const q = parseQuery(req);
+  const d = await service.detail(ctxOf(req), String(req.params['id']), q.days, q.exclusions);
   if (!d) { res.status(404).json({ error: 'Client not found' }); return; }
   res.json(d);
 }));
@@ -155,11 +188,15 @@ router.get('/clients/:id', wrap(async (req, res) => {
 router.get('/export', wrap(async (req, res) => {
   const q = parseQuery(req);
   const { clients, coverage, status } = await service.all(ctxOf(req), q);
-  const json = req.query['format'] === 'json';
-  res.setHeader('Content-Type', json ? 'application/json' : 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="vault-clients-${new Date().toISOString().slice(0, 10)}.${json ? 'json' : 'csv'}"`);
+  const format = req.query['format'] === 'json' ? 'json' : req.query['format'] === 'html' ? 'html' : 'csv';
+  res.setHeader('Content-Type', format === 'json' ? 'application/json' : format === 'html' ? 'text/html; charset=utf-8' : 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="vault-clients-${new Date().toISOString().slice(0, 10)}.${format}"`);
   if (!status.available || !status.exportAvailable) res.setHeader('X-Export-Partial', 'true');
-  const chunks = json ? jsonChunks(clients, { days: q.days, coverage, exportedAt: new Date().toISOString() }) : csvChunks(clients);
+  const chunks = format === 'json' ? jsonChunks(clients, { days: q.days, coverage, exportedAt: new Date().toISOString() })
+    : format === 'html' ? htmlChunks(clients,
+      await service.activity(ctxOf(req), q.days, q.backend, req.query['bucket'] === 'hour' ? 'hour' : 'day', q.exclusions),
+      await service.backends(ctxOf(req), q.days, q.exclusions), q, !status.available || !status.exportAvailable)
+    : csvChunks(clients);
   for (const c of chunks) {
     if (!res.write(c)) await new Promise<void>((r) => res.once('drain', r));
   }
