@@ -33,7 +33,7 @@ jobs:
             || { echo "::error::version must be semver (e.g. 1.2.3 or 1.2.3-beta.1)"; exit 1; }
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
 
