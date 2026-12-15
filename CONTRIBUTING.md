@@ -59,6 +59,10 @@ npm run dev
 
 To build the container image yourself (including from a fork or on a custom base image), see [Build From Source](docs/guide/deployment.md#build-from-source).
 
+### Dependency Updates
+
+[Dependabot](.github/dependabot.yml) checks weekly for updates to npm dependencies in `app` and `docs`, GitHub Actions, and Docker images in the repository root. Review its pull requests and wait for CI to pass before merging.
+
 ## Pull Request Process
 
 1. **Branch naming**: Use descriptive branch names:
