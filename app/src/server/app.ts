@@ -1,6 +1,7 @@
 import pkiRoutes from './routes/pki.js';
 import pkiEngineRoutes from './routes/pkiEngine.js';
 import express from 'express';
+import { runWithClientIp } from './lib/requestContext.js';
 import crypto from 'crypto';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -36,6 +37,17 @@ import adminHealthRoutes from './routes/adminHealth.js';
 import clientIntelligenceRoutes from './routes/clientIntelligence.js';
 
 const app = express();
+
+// Traefik is the only proxy in front of vaultlens. Trust exactly one hop: req.ip is then the
+// address Traefik appended (the browser IP), regardless of its range. A client-supplied
+// X-Forwarded-For chain cannot override it, unlike a range-based trust list.
+app.set('trust proxy', 1);
+
+// Make the end-user's IP available to outbound Vault calls (forwarded as X-Forwarded-For).
+app.use((req, _res, next) => {
+  const ip = req.ip || req.socket.remoteAddress || '';
+  runWithClientIp(ip, () => next());
+});
 
 // Request ID middleware (Finding #21)
 app.use((req, _res, next) => {

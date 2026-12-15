@@ -1,6 +1,14 @@
 import axios, { AxiosInstance, AxiosError, Method } from 'axios';
 import https from 'https';
 import { vaultApiCallsTotal, vaultApiCallDurationSeconds, categoriseVaultPath } from './metrics.js';
+import { currentClientIp } from './requestContext.js';
+
+// Headers that identify the end-user to Vault's audit log. Vault only honours
+// X-Forwarded-For from the trusted ranges configured on its listener.
+function clientIpHeaders(): Record<string, string> {
+  const ip = currentClientIp();
+  return ip ? { 'X-Forwarded-For': ip } : {};
+}
 
 export class VaultError extends Error {
   public statusCode: number;
@@ -43,7 +51,7 @@ export class VaultClient {
     const startTime = process.hrtime.bigint();
 
     try {
-      const headers: Record<string, string> = {};
+      const headers: Record<string, string> = { ...clientIpHeaders() };
       if (token) {
         headers['X-Vault-Token'] = token;
       }
@@ -118,7 +126,7 @@ export class VaultClient {
     const url = `${this.client.defaults.baseURL}${path.startsWith('/') ? path : `/${path}`}`;
     const axiosModule = await import('axios');
     const response = await axiosModule.default.get(url, {
-      headers: { 'X-Vault-Token': token },
+      headers: { 'X-Vault-Token': token, ...clientIpHeaders() },
       responseType: 'stream',
       httpsAgent: this.client.defaults.httpsAgent,
       timeout: 120000,
@@ -137,6 +145,7 @@ export class VaultClient {
         headers: {
           'X-Vault-Token': token,
           'Content-Type': 'application/octet-stream',
+          ...clientIpHeaders(),
         },
         httpsAgent: this.client.defaults.httpsAgent,
         timeout: 120000,
