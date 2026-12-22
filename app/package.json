@@ -38,7 +38,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.0.1",
     "@xyflow/react": "^12.10.1",
-    "axios": "^1.20.0",
+    "axios": "^1.22.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dagre": "^0.8.5",
